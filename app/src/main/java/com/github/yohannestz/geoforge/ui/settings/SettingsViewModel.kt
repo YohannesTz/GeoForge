@@ -67,4 +67,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch { block() }
     }
+
+    fun setFloatingWindow(value: Boolean) {
+        viewModelScope.launch { repo.setFloatingWindow(value) }
+    }
 }

@@ -6,8 +6,10 @@ import com.github.yohannestz.geoforge.data.routing.RoutingService
 import com.github.yohannestz.geoforge.data.search.GeocodingService
 import com.github.yohannestz.geoforge.data.settings.SettingsRepository
 import com.github.yohannestz.geoforge.map.GoogleTileSessionManager
-import org.osmdroid.config.Configuration
-import java.io.File
+import com.github.yohannestz.geoforge.mock.AppVisibility
+import com.github.yohannestz.geoforge.data.net.Http
+import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
 
 /** Manual DI container: the app is small enough that a framework would be overhead. */
 class AppContainer(context: Context) {
@@ -24,13 +26,9 @@ class GeoForgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        Configuration.getInstance().apply {
-            load(this@GeoForgeApp, getSharedPreferences("osmdroid", MODE_PRIVATE))
-            userAgentValue = BuildConfig.APPLICATION_ID
-            osmdroidBasePath = File(cacheDir, "osmdroid")
-            osmdroidTileCache = File(osmdroidBasePath, "tiles")
-            tileFileSystemCacheMaxBytes = 200L * 1024 * 1024
-            tileFileSystemCacheTrimBytes = 160L * 1024 * 1024
-        }
+        AppVisibility.install()
+        MapLibre.getInstance(this)
+        // Same client (and User-Agent) as the rest of the app, as tile usage policies require.
+        HttpRequestUtil.setOkHttpClient(Http.client)
     }
 }

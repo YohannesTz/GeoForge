@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -25,6 +26,8 @@ class SettingsRepository(private val context: Context) {
         val GOOGLE_TYPE = stringPreferencesKey("google_map_type")
         val INTERVAL = longPreferencesKey("update_interval_ms")
         val ACCURACY = floatPreferencesKey("accuracy_m")
+        val FLOATING = booleanPreferencesKey("floating_window")
+        val ASKED_BACKGROUND = booleanPreferencesKey("asked_background")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -36,6 +39,8 @@ class SettingsRepository(private val context: Context) {
             googleMapType = p[Keys.GOOGLE_TYPE].toEnum(GoogleMapType.ROADMAP),
             updateIntervalMs = p[Keys.INTERVAL] ?: 1000L,
             accuracyMeters = p[Keys.ACCURACY] ?: 5f,
+            floatingWindow = p[Keys.FLOATING] ?: true,
+            askedBackground = p[Keys.ASKED_BACKGROUND] ?: false,
         )
     }.distinctUntilChanged()
 
@@ -48,6 +53,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setGoogleMapType(value: GoogleMapType) = edit { it[Keys.GOOGLE_TYPE] = value.name }
     suspend fun setUpdateInterval(value: Long) = edit { it[Keys.INTERVAL] = value }
     suspend fun setAccuracy(value: Float) = edit { it[Keys.ACCURACY] = value }
+    suspend fun setFloatingWindow(value: Boolean) = edit { it[Keys.FLOATING] = value }
+    suspend fun setAskedBackground() = edit { it[Keys.ASKED_BACKGROUND] = true }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

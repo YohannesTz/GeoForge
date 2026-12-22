@@ -24,7 +24,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.TextButton
 import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -41,6 +43,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Visibility
@@ -59,6 +65,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -74,6 +82,13 @@ import com.github.yohannestz.geoforge.ui.components.PrimaryButton
 import com.github.yohannestz.geoforge.ui.components.SegmentedTabs
 import com.github.yohannestz.geoforge.ui.components.openDeveloperOptions
 import com.github.yohannestz.geoforge.ui.theme.GeoTheme
+import androidx.compose.material.Switch
+import androidx.compose.material.SwitchDefaults
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Tune
+import com.github.yohannestz.geoforge.mock.BackgroundAccess
+import androidx.compose.runtime.remember
 import kotlin.math.roundToInt
 
 @Composable
@@ -102,6 +117,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                 AppearanceSection(s, vm)
                 MapSection(s, keyTest, vm)
                 SimulationSection(s, vm)
+                BackgroundSection(s, vm)
                 MockSection(isMockApp)
                 AboutSection()
             }
@@ -270,6 +286,81 @@ private fun SimulationSection(s: AppSettings, vm: SettingsViewModel) {
 }
 
 @Composable
+private fun BackgroundSection(s: AppSettings, vm: SettingsViewModel) {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(BackgroundAccess.isIgnoringBatteryOptimizations(context)) }
+    var canOverlay by remember { mutableStateOf(BackgroundAccess.canDrawOverlays(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        unrestricted = BackgroundAccess.isIgnoringBatteryOptimizations(context)
+        canOverlay = BackgroundAccess.canDrawOverlays(context)
+    }
+    Section("Background") {
+        NavRow(
+            title = if (unrestricted) "Runs in the background" else "Battery optimization is on",
+            subtitle = if (unrestricted) "Mocking keeps going with the screen off" else "Tap to allow GeoForge to keep running in the background",
+            onClick = {
+                if (unrestricted) BackgroundAccess.openAppDetails(context) else BackgroundAccess.requestIgnoreBatteryOptimizations(context)
+            },
+            leading = {
+                Icon(
+                    if (unrestricted) Icons.Rounded.CheckCircle else Icons.Rounded.BatteryAlert,
+                    null,
+                    tint = if (unrestricted) GeoTheme.colors.accent else MaterialTheme.colors.error,
+                )
+            },
+        )
+        Divider(color = GeoTheme.colors.divider, modifier = Modifier.padding(start = 70.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    val enable = !(s.floatingWindow && canOverlay)
+                    vm.setFloatingWindow(enable)
+                    if (enable && !canOverlay) BackgroundAccess.requestOverlay(context)
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(GeoTheme.colors.fill),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.PictureInPictureAlt, null) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Floating progress window", style = MaterialTheme.typography.subtitle1)
+                Text(
+                    when {
+                        !s.floatingWindow -> "Off"
+                        !canOverlay -> "Needs “Display over other apps”. Tap to allow"
+                        else -> "Shows trip progress over other apps"
+                    },
+                    style = MaterialTheme.typography.body2,
+                    color = GeoTheme.colors.muted,
+                )
+            }
+            Switch(
+                checked = s.floatingWindow && canOverlay,
+                onCheckedChange = { enable ->
+                    vm.setFloatingWindow(enable)
+                    if (enable && !canOverlay) BackgroundAccess.requestOverlay(context)
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = GeoTheme.colors.accent,
+                    checkedTrackColor = GeoTheme.colors.accent,
+                ),
+            )
+        }
+        Divider(color = GeoTheme.colors.divider, modifier = Modifier.padding(start = 70.dp))
+        NavRow(
+            title = "App battery settings",
+            subtitle = "On Xiaomi, Samsung and others also allow Autostart / “No restrictions”",
+            onClick = { BackgroundAccess.openAppDetails(context) },
+            leading = { Icon(Icons.Rounded.Tune, null) },
+        )
+    }
+}
+
+@Composable
 private fun MockSection(isMockApp: Boolean) {
     val context = LocalContext.current
     Section("Mock location") {
@@ -290,15 +381,60 @@ private fun MockSection(isMockApp: Boolean) {
 
 @Composable
 private fun AboutSection() {
-    val context = LocalContext.current
+    var showAbout by rememberSaveable { mutableStateOf(false) }
     Section("About") {
         NavRow(
-            title = "GeoForge ${BuildConfig.VERSION_NAME}",
-            subtitle = "Source on GitHub",
-            onClick = {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/yohannesTz/Geoforge")))
-            },
+            title = "About GeoForge",
+            subtitle = "Version ${BuildConfig.VERSION_NAME} · developer & source",
+            onClick = { showAbout = true },
+            leading = { Icon(Icons.Rounded.Info, null) },
         )
+    }
+    if (showAbout) AboutDialog(onDismiss = { showAbout = false })
+}
+
+private const val DEVELOPER_GITHUB = "https://github.com/yohannesTz"
+private const val SOURCE_URL = "https://github.com/yohannesTz/Geoforge"
+
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    fun open(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colors.surface) {
+            Column(Modifier.padding(24.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colors.primary),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Place, null, Modifier.size(34.dp), tint = MaterialTheme.colors.onPrimary) }
+                Spacer(Modifier.height(14.dp))
+                Text("GeoForge", style = MaterialTheme.typography.h5, color = MaterialTheme.colors.onSurface)
+                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.caption, color = GeoTheme.colors.muted)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "An ad-free GPS mocking tool. No ads, no tracking, no account.",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(20.dp))
+                PrimaryButton("Developer on GitHub", { open(DEVELOPER_GITHUB) }, icon = Icons.Rounded.Person)
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(
+                    "Source code",
+                    { open(SOURCE_URL) },
+                    icon = Icons.Rounded.Code,
+                    container = GeoTheme.colors.fill,
+                    content = MaterialTheme.colors.onSurface,
+                )
+            }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("Close", color = GeoTheme.colors.muted)
+                }
+            }
+        }
     }
 }
 

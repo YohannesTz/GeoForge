@@ -17,7 +17,7 @@ import java.util.Locale
 /**
  * Google Map Tiles API: tiles need a session token created with the user's API key.
  * The key is entered at runtime in Settings, which is why GeoForge renders Google tiles
- * through osmdroid instead of the Maps SDK (the SDK only reads a key from the manifest).
+ * through MapLibre as a raster source instead of the Maps SDK (the SDK only reads a key from the manifest).
  */
 class GoogleTileSessionManager {
 
