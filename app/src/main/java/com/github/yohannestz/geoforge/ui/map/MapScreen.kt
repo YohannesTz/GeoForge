@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -127,6 +128,7 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
 
     LaunchedEffect(Unit) { vm.messageFlow.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(sim.position) { sim.position?.let(vm::onSimulationPosition) }
+    LaunchedEffect(sim.isActive) { if (!sim.isActive) vm.onSimulationEnded() }
 
     val askedBackground by vm.askedBackground.collectAsStateWithLifecycle()
     var showBackgroundDialog by rememberSaveable { mutableStateOf(false) }
@@ -154,7 +156,8 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                     route = remaining,
                     traveled = traveled,
                     position = sim.position,
-                    bearing = sim.bearing,
+                    // Heading-up already points the travel direction up the screen.
+                    bearing = if (ui.navigationView) 0f else sim.bearing,
                 )
             }
             sim.isActive && plan is SimulationPlan.Point -> MapContent(position = sim.position ?: plan.position)
@@ -238,12 +241,20 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End) {
+                    AnimatedVisibility(visible = sim.isActive && sim.plan is SimulationPlan.Route) {
+                        RoundMapButton(
+                            Icons.Rounded.Explore,
+                            if (ui.navigationView) "Leave navigation view" else "Navigation view",
+                            vm::toggleNavigationView,
+                            active = ui.navigationView,
+                        )
+                    }
                     AnimatedVisibility(visible = sim.isActive) {
                         RoundMapButton(
                             Icons.Rounded.Navigation,
                             if (ui.followPosition) "Stop following" else "Follow position",
                             vm::toggleFollow,
-                            active = ui.followPosition,
+                            active = ui.followPosition && !ui.navigationView,
                         )
                     }
                     RoundMapButton(Icons.Rounded.MyLocation, "My location", { vm.centerOnUser() }) {

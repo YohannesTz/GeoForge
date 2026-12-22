@@ -92,6 +92,8 @@ data class MapUiState(
     val results: List<Place> = emptyList(),
     val searching: Boolean = false,
     val followPosition: Boolean = true,
+    /** Heading-up, tilted camera locked on the indicator. Implies [followPosition]. */
+    val navigationView: Boolean = false,
     val locating: Boolean = false,
 ) {
     val canStart: Boolean
@@ -260,13 +262,45 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFollow() {
-        _ui.update { it.copy(followPosition = !it.followPosition) }
+        val wasNavigating = _ui.value.navigationView
+        _ui.update { it.copy(followPosition = !it.followPosition || wasNavigating, navigationView = false) }
         if (_ui.value.followPosition) simulation.value.position?.let { cameraChannel.trySend(CameraCommand.CenterOn(it)) }
+    }
+
+    fun toggleNavigationView() {
+        val on = !_ui.value.navigationView
+        _ui.update { it.copy(navigationView = on, followPosition = true) }
+        val sim = simulation.value
+        val pos = sim.position ?: return
+        lastFixAt = 0L
+        cameraChannel.trySend(
+            if (on) CameraCommand.Track(pos, sim.bearing, NAV_ENTER_MS) else CameraCommand.CenterOn(pos, 16.0),
+        )
+    }
+
+    private var lastFixAt = 0L
+
+    /** Leave the navigation view when a trip ends, however it was stopped. */
+    fun onSimulationEnded() {
+        if (!_ui.value.navigationView) return
+        _ui.update { it.copy(navigationView = false) }
+        cameraChannel.trySend(CameraCommand.CenterOn(camera.center))
     }
 
     /** Called on each simulation tick by the screen. */
     fun onSimulationPosition(position: LatLng) {
-        if (_ui.value.followPosition) cameraChannel.trySend(CameraCommand.CenterOn(position))
+        val ui = _ui.value
+        if (ui.navigationView) {
+            // Glide for as long as the last gap between fixes, so the camera arrives as the next one does.
+            val now = android.os.SystemClock.elapsedRealtime()
+            val gap = if (lastFixAt == 0L) NAV_ENTER_MS.toLong() else now - lastFixAt
+            lastFixAt = now
+            cameraChannel.trySend(
+                CameraCommand.Track(position, simulation.value.bearing, gap.coerceIn(100L, 2000L).toInt()),
+            )
+            return
+        }
+        if (ui.followPosition) cameraChannel.trySend(CameraCommand.CenterOn(position))
     }
 
     fun routePathFor(points: List<LatLng>): RoutePath {
@@ -652,6 +686,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val MAX_WAYPOINTS = 12
         private const val ROUTE_TRIES = 3
+        private const val NAV_ENTER_MS = 800
     }
 }
 
