@@ -21,7 +21,10 @@ Teleport your phone to any spot on Earth, or send it along a real route at the s
 - **Place search**: results are biased to the area you are looking at, and route stops are named after the place you picked.
 - **Routes**: tap to set a start, stops and a destination. GeoForge follows real roads for walking, cycling or driving, or draws straight lines between the points.
   - Speed from 1 to 200 km/h, adjustable while moving
-  - Pause, resume and loop
+  - Pause and resume
+  - Use your real location as the starting point or the destination
+  - At the destination: stop, reverse (drive back and forth), or restart from the beginning
+  - Resolution: one fix per update interval, or a fix every ~5 m or ~1 m along the route (up to 10 a second)
   - Live progress, remaining distance and arrival time
   - Stays at the destination when the route ends, until you stop it
 - **Map providers**:
