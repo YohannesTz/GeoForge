@@ -11,7 +11,25 @@ import kotlinx.coroutines.flow.update
 
 sealed interface SimulationPlan {
     data class Point(val position: LatLng, val label: String?) : SimulationPlan
-    data class Route(val points: List<LatLng>, val speedKmh: Float, val loop: Boolean) : SimulationPlan
+    data class Route(
+        val points: List<LatLng>,
+        val speedKmh: Float,
+        val loopMode: LoopMode,
+        /** Distance between fixes while moving; null sends one per update interval. */
+        val spacingMeters: Double? = null,
+    ) : SimulationPlan
+}
+
+/** What happens at the end of a route. */
+enum class LoopMode(val label: String) {
+    /** Stay at the destination. */
+    STOP("Stop"),
+
+    /** Turn around and drive back, forever (ping-pong). */
+    REVERSE("Reverse"),
+
+    /** Jump back to the start and drive it again. */
+    RESTART("Restart"),
 }
 
 enum class SimStatus { IDLE, STARTING, RUNNING, PAUSED, ARRIVED }
@@ -25,10 +43,15 @@ data class SimulationState(
     val totalMeters: Double = 0.0,
     val speedKmh: Float = 0f,
     val laps: Int = 0,
+    /** True on a [LoopMode.REVERSE] leg heading back to the start; [traveledMeters] then shrinks. */
+    val reversing: Boolean = false,
 ) {
     val isActive: Boolean get() = status != SimStatus.IDLE
-    val progress: Float get() = if (totalMeters <= 0.0) 0f else (traveledMeters / totalMeters).toFloat().coerceIn(0f, 1f)
-    val remainingMeters: Double get() = (totalMeters - traveledMeters).coerceAtLeast(0.0)
+
+    /** Distance covered on the current leg. */
+    private val legMeters: Double get() = if (reversing) totalMeters - traveledMeters else traveledMeters
+    val progress: Float get() = if (totalMeters <= 0.0) 0f else (legMeters / totalMeters).toFloat().coerceIn(0f, 1f)
+    val remainingMeters: Double get() = (totalMeters - legMeters).coerceAtLeast(0.0)
 }
 
 /**

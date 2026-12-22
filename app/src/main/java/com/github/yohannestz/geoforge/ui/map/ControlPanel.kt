@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -69,6 +68,7 @@ import com.github.yohannestz.geoforge.core.Format
 import com.github.yohannestz.geoforge.core.LatLng
 import com.github.yohannestz.geoforge.data.routing.TravelMode
 import com.github.yohannestz.geoforge.data.search.Place
+import com.github.yohannestz.geoforge.mock.LoopMode
 import com.github.yohannestz.geoforge.mock.SimStatus
 import com.github.yohannestz.geoforge.mock.SimulationPlan
 import com.github.yohannestz.geoforge.mock.SimulationState
@@ -111,7 +111,6 @@ fun PlannerPanel(
     onTravelMode: (TravelMode) -> Unit,
     onSpeed: (Float) -> Unit,
     onFollowRoads: (Boolean) -> Unit,
-    onLoop: (Boolean) -> Unit,
     onMyLocation: (MyLocationRole) -> Unit,
     onStart: () -> Unit,
 ) {
@@ -154,7 +153,7 @@ fun PlannerPanel(
             when (mode) {
                 PlanMode.POINT -> PointPlanner(ui.point, ui.pointLabel, onClearPoint)
                 PlanMode.ROUTE -> RoutePlanner(
-                    ui, onRemoveWaypoint, onReverse, onClearWaypoints, onTravelMode, onSpeed, onFollowRoads, onLoop,
+                    ui, onRemoveWaypoint, onReverse, onClearWaypoints, onTravelMode, onSpeed, onFollowRoads,
                     onMyLocation,
                 )
             }
@@ -299,7 +298,6 @@ private fun RoutePlanner(
     onTravelMode: (TravelMode) -> Unit,
     onSpeed: (Float) -> Unit,
     onFollowRoads: (Boolean) -> Unit,
-    onLoop: (Boolean) -> Unit,
     onMyLocation: (MyLocationRole) -> Unit,
 ) {
     Column {
@@ -368,7 +366,6 @@ private fun RoutePlanner(
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TogglePill("Follow roads", Icons.Rounded.AltRoute, ui.followRoads, { onFollowRoads(!ui.followRoads) })
-            TogglePill("Loop", Icons.Rounded.Repeat, ui.loop, { onLoop(!ui.loop) })
         }
 
         Spacer(Modifier.height(14.dp))
@@ -502,7 +499,7 @@ private fun DottedSegment(visible: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun TravelOption(
+internal fun TravelOption(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -587,7 +584,8 @@ fun RunningPanel(
                 val subtitle = when {
                     plan is SimulationPlan.Point && plan.label != null -> plan.label
                     sim.status == SimStatus.ARRIVED -> "Holding the final position"
-                    plan is SimulationPlan.Route && plan.loop && sim.laps > 0 -> "Lap ${sim.laps + 1}"
+                    plan is SimulationPlan.Route && sim.reversing -> "Heading back to the start"
+                    plan is SimulationPlan.Route && plan.loopMode != LoopMode.STOP && sim.laps > 0 -> "Lap ${sim.laps + 1}"
                     else -> null
                 }
                 if (subtitle != null) {
@@ -600,7 +598,7 @@ fun RunningPanel(
                         if (sim.speedKmh > 0) Format.duration(sim.remainingMeters / (sim.speedKmh / 3.6)) else "—",
                         style = MaterialTheme.typography.h5,
                     )
-                    Text("to destination", style = MaterialTheme.typography.caption, color = GeoTheme.colors.muted)
+                    Text(if (sim.reversing) "to start" else "to destination", style = MaterialTheme.typography.caption, color = GeoTheme.colors.muted)
                 }
             }
         }
@@ -622,7 +620,7 @@ fun RunningPanel(
                     .background(GeoTheme.colors.fill)
                     .padding(vertical = 12.dp),
             ) {
-                Stat(Icons.Rounded.AltRoute, "Traveled", Format.distance(sim.traveledMeters), Modifier.weight(1f))
+                Stat(Icons.Rounded.AltRoute, "Traveled", Format.distance(sim.totalMeters - sim.remainingMeters), Modifier.weight(1f))
                 VDivider()
                 Stat(Icons.Rounded.Flag, "Left", Format.distance(sim.remainingMeters), Modifier.weight(1f))
                 VDivider()

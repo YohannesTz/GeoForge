@@ -17,6 +17,13 @@ enum class GoogleMapType(val label: String) {
     TERRAIN("Terrain"),
 }
 
+/** How densely route fixes are sent: spacing along the route, or one per update interval. */
+enum class RouteResolution(val label: String, val spacingMeters: Double?, val hint: String) {
+    STANDARD("Standard", null, "One fix per update interval"),
+    HIGH("High", 5.0, "A fix every ~5 m"),
+    MAX("Max", 1.0, "A fix every ~1 m, up to 10 a second"),
+}
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val mapProvider: MapProvider = MapProvider.OSM,
@@ -25,6 +32,7 @@ data class AppSettings(
     val googleMapType: GoogleMapType = GoogleMapType.ROADMAP,
     val updateIntervalMs: Long = 1000L,
     val accuracyMeters: Float = 5f,
+    val routeResolution: RouteResolution = RouteResolution.STANDARD,
     /** Show a floating progress card over other apps while a simulation runs. */
     val floatingWindow: Boolean = true,
     /** The one-time "keep running in the background" prompt has been shown. */

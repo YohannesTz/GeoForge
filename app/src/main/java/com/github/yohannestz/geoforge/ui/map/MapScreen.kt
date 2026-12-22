@@ -1,5 +1,7 @@
 package com.github.yohannestz.geoforge.ui.map
 
+import com.github.yohannestz.geoforge.data.settings.RouteResolution
+import com.github.yohannestz.geoforge.ui.components.SegmentedTabs
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -63,6 +65,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.CheckCircle
 import com.github.yohannestz.geoforge.mock.BackgroundAccess
 import androidx.compose.ui.unit.sp
@@ -78,6 +83,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.yohannestz.geoforge.data.settings.ThemeMode
 import com.github.yohannestz.geoforge.map.MapContent
 import com.github.yohannestz.geoforge.map.GeoMap
+import com.github.yohannestz.geoforge.mock.LoopMode
 import com.github.yohannestz.geoforge.mock.SimulationPlan
 import com.github.yohannestz.geoforge.ui.components.PrimaryButton
 import com.github.yohannestz.geoforge.ui.components.RoundMapButton
@@ -124,6 +130,7 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
 
     val askedBackground by vm.askedBackground.collectAsStateWithLifecycle()
     var showBackgroundDialog by rememberSaveable { mutableStateOf(false) }
+    var showLoopDialog by rememberSaveable { mutableStateOf(false) }
     val startWithChecks: () -> Unit = {
         when {
             !setup.hasLocationPermission -> permissionLauncher.launch(permissions)
@@ -139,7 +146,9 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
         val plan = sim.plan
         when {
             sim.isActive && plan is SimulationPlan.Route -> {
-                val (traveled, remaining) = vm.routePathFor(plan.points).splitAt(sim.traveledMeters)
+                val (ahead, behind) = vm.routePathFor(plan.points).splitAt(sim.traveledMeters)
+                // Heading back on a Reverse loop, the part still to drive is the first half.
+                val (traveled, remaining) = if (sim.reversing) behind to ahead else ahead to behind
                 MapContent(
                     waypoints = listOf(plan.points.first(), plan.points.last()),
                     route = remaining,
@@ -289,9 +298,10 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                                     onTravelMode = vm::setTravelMode,
                                     onSpeed = vm::setSpeed,
                                     onFollowRoads = vm::setFollowRoads,
-                                    onLoop = vm::setLoop,
                                     onMyLocation = vm::toggleMyLocation,
-                                    onStart = startWithChecks,
+                                    onStart = {
+                                        if (ui.mode == PlanMode.ROUTE) showLoopDialog = true else startWithChecks()
+                                    },
                                 )
                             }
                         }
@@ -299,6 +309,21 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                 }
             }
         }
+    }
+
+    if (showLoopDialog) {
+        val resolution by vm.routeResolution.collectAsStateWithLifecycle()
+        LoopModeDialog(
+            initial = ui.loopMode,
+            initialResolution = resolution,
+            onPlay = { mode, res ->
+                showLoopDialog = false
+                vm.setLoopMode(mode)
+                vm.setRouteResolution(res)
+                startWithChecks()
+            },
+            onDismiss = { showLoopDialog = false },
+        )
     }
 
     if (showBackgroundDialog) {
@@ -484,4 +509,69 @@ private fun Step(n: Int, text: String) {
         Text("$n", style = MaterialTheme.typography.subtitle2, color = GeoTheme.colors.accent, modifier = Modifier.width(20.dp))
         Text(text, style = MaterialTheme.typography.body2)
     }
+}
+
+/** Asked on "Start route": what to do at the destination, and how dense the fixes are. */
+@Composable
+private fun LoopModeDialog(
+    initial: LoopMode,
+    initialResolution: RouteResolution,
+    onPlay: (LoopMode, RouteResolution) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selected by rememberSaveable { mutableStateOf(initial) }
+    var resolution by rememberSaveable { mutableStateOf(initialResolution) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        backgroundColor = MaterialTheme.colors.surface,
+        title = { Text("Start route", style = MaterialTheme.typography.h6) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("At the destination", style = MaterialTheme.typography.subtitle1, color = MaterialTheme.colors.onSurface)
+                LoopMode.entries.forEach { mode ->
+                    TravelOption(
+                        icon = when (mode) {
+                            LoopMode.STOP -> Icons.Rounded.Flag
+                            LoopMode.REVERSE -> Icons.Rounded.SwapHoriz
+                            LoopMode.RESTART -> Icons.Rounded.Replay
+                        },
+                        title = mode.label,
+                        subtitle = when (mode) {
+                            LoopMode.STOP -> "Stay at the destination"
+                            LoopMode.REVERSE -> "Drive back to the start, and repeat"
+                            LoopMode.RESTART -> "Jump back to the start, and repeat"
+                        },
+                        trailing = null,
+                        selected = selected == mode,
+                        onClick = { selected = mode },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Resolution", style = MaterialTheme.typography.subtitle1, color = MaterialTheme.colors.onSurface)
+                SegmentedTabs(
+                    options = RouteResolution.entries,
+                    selected = resolution,
+                    label = { it.label },
+                    onSelect = { resolution = it },
+                )
+                Text(resolution.hint, style = MaterialTheme.typography.caption, color = GeoTheme.colors.muted)
+            }
+        },
+        buttons = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+            ) {
+                PrimaryButton(
+                    "Cancel",
+                    onDismiss,
+                    modifier = Modifier.weight(1f),
+                    container = GeoTheme.colors.fill,
+                    content = MaterialTheme.colors.onSurface,
+                )
+                PrimaryButton("Start", { onPlay(selected, resolution) }, modifier = Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
+            }
+        },
+    )
 }

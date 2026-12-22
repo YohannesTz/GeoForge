@@ -1,5 +1,7 @@
 package com.github.yohannestz.geoforge.ui.map
 
+import com.github.yohannestz.geoforge.data.settings.RouteResolution
+import com.github.yohannestz.geoforge.mock.LoopMode
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
@@ -76,7 +78,8 @@ data class MapUiState(
     val travelMode: TravelMode = TravelMode.DRIVE,
     val speedKmh: Float = TravelMode.DRIVE.defaultSpeedKmh,
     val followRoads: Boolean = true,
-    val loop: Boolean = false,
+    /** Last loop choice from the Start dialog, offered again next time. */
+    val loopMode: LoopMode = LoopMode.STOP,
     val route: RouteResult? = null,
     val routeLoading: Boolean = false,
     val query: String = "",
@@ -428,7 +431,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         scheduleRoute()
     }
 
-    fun setLoop(value: Boolean) = _ui.update { it.copy(loop = value) }
+    fun setLoopMode(mode: LoopMode) = _ui.update { it.copy(loopMode = mode) }
+
+    val routeResolution: StateFlow<RouteResolution> = settingsRepo.settings
+        .map { it.routeResolution }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RouteResolution.STANDARD)
+
+    /** The choice used by the next start; also saved for next time. */
+    private var pendingResolution: RouteResolution? = null
+
+    fun setRouteResolution(value: RouteResolution) {
+        pendingResolution = value
+        viewModelScope.launch { settingsRepo.setRouteResolution(value) }
+    }
 
     private fun scheduleRoute() {
         routeJob?.cancel()
@@ -558,7 +573,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 SimulationController.start(
                     context,
-                    SimulationPlan.Route(route.points, _ui.value.speedKmh, _ui.value.loop),
+                    SimulationPlan.Route(route.points, _ui.value.speedKmh, _ui.value.loopMode,
+                        (pendingResolution ?: routeResolution.value).spacingMeters,
+                    ),
                 )
                 _ui.update { it.copy(followPosition = true) }
                 cameraChannel.send(CameraCommand.CenterOn(route.points.first(), 16.0))

@@ -27,6 +27,7 @@ class SettingsRepository(private val context: Context) {
         val INTERVAL = longPreferencesKey("update_interval_ms")
         val ACCURACY = floatPreferencesKey("accuracy_m")
         val FLOATING = booleanPreferencesKey("floating_window")
+        val RESOLUTION = stringPreferencesKey("route_resolution")
         val ASKED_BACKGROUND = booleanPreferencesKey("asked_background")
     }
 
@@ -40,6 +41,7 @@ class SettingsRepository(private val context: Context) {
             updateIntervalMs = p[Keys.INTERVAL] ?: 1000L,
             accuracyMeters = p[Keys.ACCURACY] ?: 5f,
             floatingWindow = p[Keys.FLOATING] ?: true,
+            routeResolution = p[Keys.RESOLUTION].toEnum(RouteResolution.STANDARD),
             askedBackground = p[Keys.ASKED_BACKGROUND] ?: false,
         )
     }.distinctUntilChanged()
@@ -54,6 +56,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setUpdateInterval(value: Long) = edit { it[Keys.INTERVAL] = value }
     suspend fun setAccuracy(value: Float) = edit { it[Keys.ACCURACY] = value }
     suspend fun setFloatingWindow(value: Boolean) = edit { it[Keys.FLOATING] = value }
+    suspend fun setRouteResolution(value: RouteResolution) = edit { it[Keys.RESOLUTION] = value.name }
     suspend fun setAskedBackground() = edit { it[Keys.ASKED_BACKGROUND] = true }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

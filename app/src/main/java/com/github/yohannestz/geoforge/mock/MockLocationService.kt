@@ -95,6 +95,7 @@ class MockLocationService : Service() {
             var traveled = 0.0
             var laps = 0
             var arrived = false
+            var reversing = false
             var last = SystemClock.elapsedRealtime()
 
             while (isActive) {
@@ -112,21 +113,30 @@ class MockLocationService : Service() {
                         }
                         is SimulationPlan.Route -> {
                             val route = path!!
-                            if (!paused && !arrived) traveled += speedKmh / 3.6 * dt
-                            if (traveled >= total) {
-                                if (plan.loop && total > 0) {
-                                    traveled %= total
+                            if (!paused && !arrived) {
+                                val step = speedKmh / 3.6 * dt
+                                traveled += if (reversing) -step else step
+                            }
+                            when {
+                                total <= 0 -> { traveled = 0.0; arrived = true }
+                                !reversing && traveled >= total -> when (plan.loopMode) {
+                                    LoopMode.STOP -> { traveled = total; arrived = true }
+                                    LoopMode.RESTART -> { traveled %= total; laps++ }
+                                    LoopMode.REVERSE -> { traveled = total - (traveled - total); reversing = true; laps++ }
+                                }
+                                reversing && traveled <= 0 -> {
+                                    traveled = -traveled
+                                    reversing = false
                                     laps++
-                                } else {
-                                    traveled = total
-                                    arrived = true
                                 }
                             }
+                            traveled = traveled.coerceIn(0.0, total.coerceAtLeast(0.0))
                             val sample = route.sampleAt(traveled)
+                            val bearing = if (reversing) (sample.bearing + 180f) % 360f else sample.bearing
                             val moving = !paused && !arrived
                             engine.push(
                                 sample.position,
-                                sample.bearing,
+                                bearing,
                                 if (moving) speedKmh / 3.6f else 0f,
                                 settings.accuracyMeters,
                             )
@@ -138,11 +148,12 @@ class MockLocationService : Service() {
                                 },
                                 plan = plan,
                                 position = sample.position,
-                                bearing = sample.bearing,
+                                bearing = bearing,
                                 traveledMeters = traveled,
                                 totalMeters = total,
                                 speedKmh = speedKmh,
                                 laps = laps,
+                                reversing = reversing,
                             )
                         }
                     }
@@ -153,7 +164,7 @@ class MockLocationService : Service() {
                 if (!isActive) break
                 SimulationController.publish(state)
                 updateNotification(state)
-                delay(settings.updateIntervalMs)
+                delay(nextTickMs(plan, state, settings.updateIntervalMs))
             }
         }
     }
@@ -284,5 +295,18 @@ class MockLocationService : Service() {
         const val ACTION_PAUSE = "geoforge.action.PAUSE"
         private const val CHANNEL_ID = "simulation"
         private const val NOTIFICATION_ID = 42
+        private const val MIN_TICK_MS = 100L
+    }
+
+    /**
+     * With a route resolution, tick often enough that consecutive fixes are about
+     * [SimulationPlan.Route.spacingMeters] apart, but never slower than the update interval
+     * and never faster than [MIN_TICK_MS].
+     */
+    private fun nextTickMs(plan: SimulationPlan, state: SimulationState, intervalMs: Long): Long {
+        val spacing = (plan as? SimulationPlan.Route)?.spacingMeters ?: return intervalMs
+        if (state.status != SimStatus.RUNNING || state.speedKmh <= 0f) return intervalMs
+        val ms = (spacing / (state.speedKmh / 3.6) * 1000).toLong()
+        return ms.coerceIn(MIN_TICK_MS, intervalMs.coerceAtLeast(MIN_TICK_MS))
     }
 }
