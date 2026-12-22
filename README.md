@@ -26,7 +26,7 @@ Teleport your phone to any spot on Earth, or send it along a real route at the s
   - At the destination: stop, reverse (drive back and forth), or restart from the beginning
   - Resolution: one fix per update interval, or a fix every ~5 m or ~1 m along the route (up to 10 a second)
   - Live progress, remaining distance and arrival time
-  - Navigation view: a heading-up, tilted camera that glides along with the moving position
+  - Track position: keeps the moving position centred at a fixed zoom, gliding smoothly along the route
   - Stays at the destination when the route ends, until you stop it
 - **Map providers**:
   - **OpenStreetMap** (default, free, no key):
