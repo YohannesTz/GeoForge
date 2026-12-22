@@ -52,7 +52,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -156,8 +156,8 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                     route = remaining,
                     traveled = traveled,
                     position = sim.position,
-                    // Heading-up already points the travel direction up the screen.
-                    bearing = if (ui.navigationView) 0f else sim.bearing,
+                    bearing = sim.bearing,
+                    positionAtCameraCenter = ui.navigationView,
                 )
             }
             sim.isActive && plan is SimulationPlan.Point -> MapContent(position = sim.position ?: plan.position)
@@ -180,6 +180,7 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
             onCameraSaved = vm::saveCamera,
             modifier = Modifier.fillMaxSize(),
             bottomObscuredPx = sheetHeightPx,
+            onUserGesture = vm::onUserGesture,
         )
 
         // Top: menu button + setup banner
@@ -243,8 +244,8 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End) {
                     AnimatedVisibility(visible = sim.isActive && sim.plan is SimulationPlan.Route) {
                         RoundMapButton(
-                            Icons.Rounded.Explore,
-                            if (ui.navigationView) "Leave navigation view" else "Navigation view",
+                            Icons.Rounded.CenterFocusStrong,
+                            if (ui.navigationView) "Stop tracking" else "Track position",
                             vm::toggleNavigationView,
                             active = ui.navigationView,
                         )

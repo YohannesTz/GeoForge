@@ -44,10 +44,10 @@ sealed interface CameraCommand {
     data class Fit(val points: List<LatLng>) : CameraCommand
 
     /**
-     * Navigation view: centre on [target] heading-up and tilted, gliding linearly over
-     * [durationMs] (the time between fixes).
+     * Tracking: centre on [target] at a fixed zoom, north-up and flat, gliding linearly over
+     * [durationMs] (the time between fixes) so consecutive fixes join into one motion.
      */
-    data class Track(val target: LatLng, val bearing: Float, val durationMs: Int) : CameraCommand
+    data class Track(val target: LatLng, val durationMs: Int) : CameraCommand
 }
 
 data class CameraPosition(val center: LatLng, val zoom: Double)
@@ -57,6 +57,11 @@ data class MapContent(
     val waypoints: List<LatLng> = emptyList(),
     /** A lone waypoint is drawn as the destination rather than the start. */
     val loneIsDestination: Boolean = false,
+    /**
+     * Draw the position marker at the camera's centre instead of at [position], updated every
+     * frame, so it stays exactly centred while the camera glides along during tracking.
+     */
+    val positionAtCameraCenter: Boolean = false,
     val route: List<LatLng> = emptyList(),
     val traveled: List<LatLng> = emptyList(),
     val position: LatLng? = null,
@@ -91,6 +96,8 @@ fun GeoMap(
     modifier: Modifier = Modifier,
     /** Height in px of UI covering the bottom of the map; the camera centre is lifted above it. */
     bottomObscuredPx: Int = 0,
+    /** The user started dragging or pinching the map. */
+    onUserGesture: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val m2 = MaterialTheme.colors
@@ -106,6 +113,7 @@ fun GeoMap(
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnCameraSaved by rememberUpdatedState(onCameraSaved)
     val bottomPx by rememberUpdatedState(bottomObscuredPx)
+    val currentOnUserGesture by rememberUpdatedState(onUserGesture)
 
     val mapView = remember { createMapView(context, initialCamera) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -136,6 +144,10 @@ fun GeoMap(
                 m.cameraPosition.target?.let {
                     currentOnCameraSaved(CameraPosition(LatLng(it.latitude, it.longitude), m.cameraPosition.zoom))
                 }
+            }
+            m.addOnCameraMoveListener { renderer.onCameraMove() }
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) currentOnUserGesture()
             }
             m.addOnMapClickListener { p ->
                 currentOnTap(LatLng(p.latitude, p.longitude))
@@ -175,13 +187,11 @@ fun GeoMap(
                     m.animateCamera(CameraUpdateFactory.newCameraPosition(cam), if (command.zoom != null) 700 else 450)
                 }
                 is CameraCommand.Track -> {
-                    // No extra top inset: MapLibre caps the pitch as the top inset grows, and the
-                    // tilt already shows more of the road ahead.
                     val cam = MlCameraPosition.Builder()
                         .target(command.target.ml())
-                        .zoom(NAV_ZOOM)
-                        .bearing(command.bearing.toDouble())
-                        .tilt(NAV_TILT)
+                        .zoom(TRACK_ZOOM)
+                        .bearing(0.0)
+                        .tilt(0.0)
                         .padding(0.0, 0.0, 0.0, bottom)
                         .build()
                     // Linear easing so consecutive fixes join into one continuous glide.
@@ -270,6 +280,7 @@ private class MapRenderer(private val icons: MarkerIcons) {
         style.addSource(GeoJsonSource(SRC_ROUTE))
         style.addSource(GeoJsonSource(SRC_TRAVELED))
         style.addSource(GeoJsonSource(SRC_MARKERS))
+        style.addSource(GeoJsonSource(SRC_POSITION))
         fun line(id: String, source: String, width: Float) = LineLayer(id, source).withProperties(
             PropertyFactory.lineWidth(width),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
@@ -287,6 +298,43 @@ private class MapRenderer(private val icons: MarkerIcons) {
                 PropertyFactory.symbolSortKey(Expression.get(PROP_Z)),
             ),
         )
+        // Its own source and layer: it changes every tick (or every frame while tracking).
+        style.addLayer(
+            SymbolLayer(LAYER_POSITION, SRC_POSITION).withProperties(
+                PropertyFactory.iconImage(Expression.get(PROP_ICON)),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            ),
+        )
+    }
+
+    /** Keeps the tracked position marker on the camera centre during every animation frame. */
+    fun onCameraMove() {
+        if (content.positionAtCameraCenter) syncPosition()
+    }
+
+    private fun syncPosition() {
+        val style = loaded ?: return
+        val c = colors ?: return
+        val content = content
+        val at = if (content.positionAtCameraCenter) {
+            map?.cameraPosition?.target?.let { LatLng(it.latitude, it.longitude) } ?: content.position
+        } else {
+            content.position
+        }
+        val features = if (content.position == null || at == null) {
+            emptyList()
+        } else {
+            val icon = icons.position(c.accent, content.bearing)
+            if (style.getImage(icon.name) == null) style.addImage(icon.name, icon.bitmap)
+            listOf(
+                Feature.fromGeometry(Point.fromLngLat(at.longitude, at.latitude)).apply {
+                    addStringProperty(PROP_ICON, icon.name)
+                },
+            )
+        }
+        style.getSourceAs<GeoJsonSource>(SRC_POSITION)?.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
     private fun sync() {
@@ -320,8 +368,8 @@ private class MapRenderer(private val icons: MarkerIcons) {
             add(p, icon, Property.ICON_ANCHOR_CENTER, i)
         }
         content.point?.let { add(it, icons.pin(c.ink), Property.ICON_ANCHOR_BOTTOM, 100) }
-        content.position?.let { add(it, icons.position(c.accent, content.bearing), Property.ICON_ANCHOR_CENTER, 200) }
         style.getSourceAs<GeoJsonSource>(SRC_MARKERS)?.setGeoJson(FeatureCollection.fromFeatures(features))
+        syncPosition()
     }
 
     private fun lineCollection(points: List<LatLng>): FeatureCollection =
@@ -337,6 +385,8 @@ private class MapRenderer(private val icons: MarkerIcons) {
         const val SRC_ROUTE = "gf-route"
         const val SRC_TRAVELED = "gf-traveled"
         const val SRC_MARKERS = "gf-markers"
+        const val SRC_POSITION = "gf-position"
+        const val LAYER_POSITION = "gf-position"
         const val LAYER_CASING = "gf-route-casing"
         const val LAYER_ROUTE = "gf-route-line"
         const val LAYER_TRAVELED = "gf-traveled-line"
@@ -347,5 +397,4 @@ private class MapRenderer(private val icons: MarkerIcons) {
     }
 }
 
-private const val NAV_ZOOM = 17.0
-private const val NAV_TILT = 50.0
+private const val TRACK_ZOOM = 17.0

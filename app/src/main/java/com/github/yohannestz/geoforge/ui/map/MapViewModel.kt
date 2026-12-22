@@ -92,7 +92,7 @@ data class MapUiState(
     val results: List<Place> = emptyList(),
     val searching: Boolean = false,
     val followPosition: Boolean = true,
-    /** Heading-up, tilted camera locked on the indicator. Implies [followPosition]. */
+    /** Camera locked on the indicator at a fixed zoom, gliding with it. Implies [followPosition]. */
     val navigationView: Boolean = false,
     val locating: Boolean = false,
 ) {
@@ -274,11 +274,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val pos = sim.position ?: return
         lastFixAt = 0L
         cameraChannel.trySend(
-            if (on) CameraCommand.Track(pos, sim.bearing, NAV_ENTER_MS) else CameraCommand.CenterOn(pos, 16.0),
+            if (on) CameraCommand.Track(pos, NAV_ENTER_MS) else CameraCommand.CenterOn(pos),
         )
     }
 
     private var lastFixAt = 0L
+
+    /** Dragging the map ends tracking, so the centred marker never shows a false position. */
+    fun onUserGesture() {
+        if (_ui.value.navigationView) _ui.update { it.copy(navigationView = false) }
+    }
 
     /** Leave the navigation view when a trip ends, however it was stopped. */
     fun onSimulationEnded() {
@@ -296,7 +301,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val gap = if (lastFixAt == 0L) NAV_ENTER_MS.toLong() else now - lastFixAt
             lastFixAt = now
             cameraChannel.trySend(
-                CameraCommand.Track(position, simulation.value.bearing, gap.coerceIn(100L, 2000L).toInt()),
+                CameraCommand.Track(position, gap.coerceIn(100L, 2000L).toInt()),
             )
             return
         }
