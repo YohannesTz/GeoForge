@@ -147,12 +147,9 @@ fun PlannerPanel(
         }
 
         Spacer(Modifier.height(16.dp))
-        AnimatedContent(
-            targetState = ui.mode,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "planner",
-        ) { mode ->
-            when (mode) {
+        // Swap instantly: a cross-fade overlaps both panels while the sheet resizes.
+        run {
+            when (ui.mode) {
                 PlanMode.POINT -> PointPlanner(ui.point, ui.pointLabel, onClearPoint)
                 PlanMode.ROUTE -> RoutePlanner(
                     ui, onRemoveWaypoint, onReverse, onClearWaypoints, onTravelMode, onSpeed, onFollowRoads,

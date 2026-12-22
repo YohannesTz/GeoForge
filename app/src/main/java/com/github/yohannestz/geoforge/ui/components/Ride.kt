@@ -1,5 +1,15 @@
 package com.github.yohannestz.geoforge.ui.components
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -115,7 +125,7 @@ fun TogglePill(text: String, icon: ImageVector, selected: Boolean, onClick: () -
     }
 }
 
-/** Segmented control: grey track with a white sliding "selected" pill. */
+/** Segmented control: grey track with a white "selected" pill that slides between options. */
 @Composable
 fun <T> SegmentedTabs(
     options: List<T>,
@@ -124,33 +134,47 @@ fun <T> SegmentedTabs(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val index = options.indexOf(selected).coerceAtLeast(0)
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .height(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(GeoTheme.colors.fill)
             .padding(4.dp),
     ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val bg by animateColorAsState(
-                if (isSelected) GeoTheme.colors.tabSelected else Color.Transparent, label = "tab",
-            )
-            Surface(
-                color = bg,
-                shape = RoundedCornerShape(9.dp),
-                elevation = if (isSelected) 2.dp else 0.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable { onSelect(option) },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
+        val segment = maxWidth / options.size
+        val offset by animateDpAsState(segment * index, animationSpec = tween(220), label = "pill")
+        // One opaque pill, so no shadow or ripple ever shows through a half-transparent tab.
+        Box(
+            Modifier
+                .offset(x = offset)
+                .width(segment)
+                .fillMaxHeight()
+                .shadow(1.dp, RoundedCornerShape(9.dp))
+                .background(GeoTheme.colors.tabSelected, RoundedCornerShape(9.dp)),
+        )
+        Row(Modifier.fillMaxSize()) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val color by animateColorAsState(
+                    if (isSelected) MaterialTheme.colors.onSurface else GeoTheme.colors.muted, label = "tabText",
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab,
+                        ) { onSelect(option) },
+                ) {
                     Text(
                         label(option),
                         style = MaterialTheme.typography.subtitle2,
-                        color = if (isSelected) MaterialTheme.colors.onSurface else GeoTheme.colors.muted,
+                        color = color,
                         textAlign = TextAlign.Center,
                     )
                 }
