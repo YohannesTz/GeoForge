@@ -42,6 +42,12 @@ import org.maplibre.android.geometry.LatLng as MlLatLng
 sealed interface CameraCommand {
     data class CenterOn(val target: LatLng, val zoom: Double? = null) : CameraCommand
     data class Fit(val points: List<LatLng>) : CameraCommand
+
+    /**
+     * Navigation view: centre on [target] heading-up and tilted, gliding linearly over
+     * [durationMs] (the time between fixes).
+     */
+    data class Track(val target: LatLng, val bearing: Float, val durationMs: Int) : CameraCommand
 }
 
 data class CameraPosition(val center: LatLng, val zoom: Double)
@@ -158,12 +164,28 @@ fun GeoMap(
             val bottom = bottomPx.toDouble()
             when (command) {
                 is CameraCommand.CenterOn -> {
+                    // Always north-up and flat, which also leaves the navigation view.
                     val cam = MlCameraPosition.Builder()
                         .target(command.target.ml())
-                        .zoom(command.zoom ?: m.cameraPosition.zoom)
+                        .zoom(command.zoom ?: m.cameraPosition.zoom.coerceAtMost(16.0))
+                        .bearing(0.0)
+                        .tilt(0.0)
                         .padding(0.0, 0.0, 0.0, bottom)
                         .build()
                     m.animateCamera(CameraUpdateFactory.newCameraPosition(cam), if (command.zoom != null) 700 else 450)
+                }
+                is CameraCommand.Track -> {
+                    // No extra top inset: MapLibre caps the pitch as the top inset grows, and the
+                    // tilt already shows more of the road ahead.
+                    val cam = MlCameraPosition.Builder()
+                        .target(command.target.ml())
+                        .zoom(NAV_ZOOM)
+                        .bearing(command.bearing.toDouble())
+                        .tilt(NAV_TILT)
+                        .padding(0.0, 0.0, 0.0, bottom)
+                        .build()
+                    // Linear easing so consecutive fixes join into one continuous glide.
+                    m.easeCamera(CameraUpdateFactory.newCameraPosition(cam), command.durationMs, false)
                 }
                 is CameraCommand.Fit -> if (command.points.size >= 2) {
                     val bounds = LatLngBounds.Builder().includes(command.points.map { it.ml() }).build()
@@ -324,3 +346,6 @@ private class MapRenderer(private val icons: MarkerIcons) {
         const val PROP_Z = "z"
     }
 }
+
+private const val NAV_ZOOM = 17.0
+private const val NAV_TILT = 50.0
