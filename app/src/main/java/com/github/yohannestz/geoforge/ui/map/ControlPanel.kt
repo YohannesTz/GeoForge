@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -112,6 +113,7 @@ fun PlannerPanel(
     onSpeed: (Float) -> Unit,
     onFollowRoads: (Boolean) -> Unit,
     onMyLocation: (MyLocationRole) -> Unit,
+    onRetryRoute: () -> Unit,
     onStart: () -> Unit,
 ) {
     Column(Modifier.animateContentSize()) {
@@ -154,7 +156,7 @@ fun PlannerPanel(
                 PlanMode.POINT -> PointPlanner(ui.point, ui.pointLabel, onClearPoint)
                 PlanMode.ROUTE -> RoutePlanner(
                     ui, onRemoveWaypoint, onReverse, onClearWaypoints, onTravelMode, onSpeed, onFollowRoads,
-                    onMyLocation,
+                    onMyLocation, onRetryRoute,
                 )
             }
         }
@@ -299,6 +301,7 @@ private fun RoutePlanner(
     onSpeed: (Float) -> Unit,
     onFollowRoads: (Boolean) -> Unit,
     onMyLocation: (MyLocationRole) -> Unit,
+    onRetryRoute: () -> Unit,
 ) {
     Column {
         if (ui.waypoints.isEmpty()) {
@@ -377,7 +380,21 @@ private fun RoutePlanner(
                     backgroundColor = GeoTheme.colors.fill,
                 )
                 Spacer(Modifier.width(12.dp))
-                Text("Finding route…", style = MaterialTheme.typography.caption, color = GeoTheme.colors.muted)
+                Text(
+                    if (ui.routeAttempt > 1) "Retrying (${ui.routeAttempt}/3)…" else "Finding route…",
+                    style = MaterialTheme.typography.caption,
+                    color = GeoTheme.colors.muted,
+                )
+            }
+            ui.route != null && ui.routeFailed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Couldn't reach the routing service · ${Format.distance(ui.route.distanceMeters)} straight line",
+                    style = MaterialTheme.typography.caption,
+                    color = GeoTheme.colors.muted,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                TogglePill("Retry", Icons.Rounded.Refresh, selected = false, onClick = onRetryRoute)
             }
             ui.route != null -> Text(
                 "${Format.distance(ui.route.distanceMeters)} · via ${ui.route.source}",

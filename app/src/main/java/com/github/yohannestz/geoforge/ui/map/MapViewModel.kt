@@ -1,5 +1,7 @@
 package com.github.yohannestz.geoforge.ui.map
 
+import android.util.Log
+import com.github.yohannestz.geoforge.data.net.HttpException
 import com.github.yohannestz.geoforge.data.settings.RouteResolution
 import com.github.yohannestz.geoforge.mock.LoopMode
 import android.Manifest
@@ -82,6 +84,10 @@ data class MapUiState(
     val loopMode: LoopMode = LoopMode.STOP,
     val route: RouteResult? = null,
     val routeLoading: Boolean = false,
+    /** 1-based try of the current route request; above 1 means it is retrying. */
+    val routeAttempt: Int = 0,
+    /** Road routing failed after all retries and [route] is the straight-line fallback. */
+    val routeFailed: Boolean = false,
     val query: String = "",
     val results: List<Place> = emptyList(),
     val searching: Boolean = false,
@@ -459,34 +465,69 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Fetch the route again, e.g. after it fell back to straight lines. */
+    fun retryRoute() = scheduleRoute()
+
+    /**
+     * Runs [block] up to [ROUTE_TRIES] times, waiting a little longer after each failure.
+     * Network errors and server hiccups are retried; "no route" answers are not.
+     */
+    private suspend fun <T> withRetries(block: suspend () -> T): T {
+        var attempt = 1
+        while (true) {
+            _ui.update { it.copy(routeAttempt = attempt) }
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                throw e // the provider answered, but with no usable route
+            } catch (e: HttpException) {
+                // Client errors (bad key, bad request) won't fix themselves; 429 and 5xx might.
+                if (e.code in 400..499 && e.code != 429 || attempt >= ROUTE_TRIES) throw e
+                Log.w(TAG, "Route try $attempt failed: HTTP ${e.code} ${e.message}")
+                delay(1000L * attempt)
+                attempt++
+            } catch (e: Exception) {
+                Log.w(TAG, "Route try $attempt failed: ${e.javaClass.simpleName}: ${e.message}")
+                if (attempt >= ROUTE_TRIES) throw e
+                delay(1000L * attempt)
+                attempt++
+            }
+        }
+    }
+
     private suspend fun computeRoute(points: List<LatLng>): RouteResult {
         val state = _ui.value
         val s = settingsRepo.current()
         val routing = container.routing
+        var failed = false
         val result = if (!state.followRoads) {
             routing.straight(points)
         } else {
             try {
                 if (s.useGoogle) {
                     try {
-                        routing.google(points, state.travelMode, s.googleApiKey)
+                        withRetries { routing.google(points, state.travelMode, s.googleApiKey) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         messages.send("Google Routes failed (${e.message}). Using OSRM.")
-                        routing.osrm(points, state.travelMode)
+                        withRetries { routing.osrm(points, state.travelMode) }
                     }
                 } else {
-                    routing.osrm(points, state.travelMode)
+                    withRetries { routing.osrm(points, state.travelMode) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.send("Routing failed (${e.message ?: "network error"}). Using straight lines.")
+                failed = true
+                Log.e(TAG, "Routing failed, using straight lines", e)
+                messages.send("Routing failed (${e.message ?: "network error"}). Using straight lines; tap Retry to try again.")
                 routing.straight(points)
             }
         }
-        _ui.update { it.copy(route = result, routeLoading = false) }
+        _ui.update { it.copy(route = result, routeLoading = false, routeAttempt = 0, routeFailed = failed) }
         if (!simulation.value.isActive) cameraChannel.trySend(CameraCommand.Fit(result.points))
         return result
     }
@@ -610,5 +651,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_WAYPOINTS = 12
+        private const val ROUTE_TRIES = 3
     }
 }
+
+private const val TAG = "GeoForge/Map"
