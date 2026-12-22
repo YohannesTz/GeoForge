@@ -3,7 +3,10 @@ package com.github.yohannestz.geoforge.data.routing
 import com.github.yohannestz.geoforge.core.Geo
 import com.github.yohannestz.geoforge.core.LatLng
 import com.github.yohannestz.geoforge.core.PolylineCodec
+import android.util.Log
 import com.github.yohannestz.geoforge.data.net.Http
+import com.github.yohannestz.geoforge.data.net.HttpException
+import java.io.IOException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -35,7 +38,10 @@ class RoutingService {
     fun straight(waypoints: List<LatLng>): RouteResult =
         RouteResult(waypoints, Geo.pathLength(waypoints), null, "Straight line")
 
-    /** Road-following route via the public OSRM instances run by FOSSGIS (car / bike / foot). */
+    /**
+     * Road-following route via the public OSRM instances run by FOSSGIS (car / bike / foot).
+     * Driving falls back to the OSRM project's demo server when FOSSGIS can't be reached.
+     */
     suspend fun osrm(waypoints: List<LatLng>, mode: TravelMode): RouteResult {
         require(waypoints.size >= 2)
         val profile = when (mode) {
@@ -44,9 +50,15 @@ class RoutingService {
             TravelMode.DRIVE -> "routed-car"
         }
         val coords = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-        val url = "https://routing.openstreetmap.de/$profile/route/v1/driving/$coords" +
-            "?overview=full&geometries=geojson&steps=false"
-        val root = Http.getJson(url).jsonObject
+        val query = "?overview=full&geometries=geojson&steps=false"
+        val primary = "https://routing.openstreetmap.de/$profile/route/v1/driving/$coords$query"
+        val root = try {
+            Http.getJson(primary).jsonObject
+        } catch (e: IOException) {
+            if (mode != TravelMode.DRIVE || (e is HttpException && e.code in 400..499 && e.code != 429)) throw e
+            Log.w(TAG, "FOSSGIS OSRM failed (${e.message}); trying the OSRM demo server")
+            Http.getJson("https://router.project-osrm.org/route/v1/driving/$coords$query").jsonObject
+        }
         val code = root["code"]?.jsonPrimitive?.content
         if (code != "Ok") error(root["message"]?.jsonPrimitive?.content ?: "No route found ($code)")
         val route = root["routes"]!!.jsonArray.first().jsonObject
@@ -112,3 +124,5 @@ private fun googleWaypoint(p: LatLng): JsonObject = buildJsonObject {
         }
     }
 }
+
+private const val TAG = "GeoForge/Routing"

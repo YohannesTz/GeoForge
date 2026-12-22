@@ -299,6 +299,7 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                                     onSpeed = vm::setSpeed,
                                     onFollowRoads = vm::setFollowRoads,
                                     onMyLocation = vm::toggleMyLocation,
+                                    onRetryRoute = vm::retryRoute,
                                     onStart = {
                                         if (ui.mode == PlanMode.ROUTE) showLoopDialog = true else startWithChecks()
                                     },
