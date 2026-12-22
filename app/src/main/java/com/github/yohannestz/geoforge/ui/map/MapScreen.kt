@@ -1,0 +1,387 @@
+package com.github.yohannestz.geoforge.ui.map
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Snackbar
+import androidx.compose.material.SnackbarHost
+import androidx.compose.material.SnackbarHostState
+import androidx.compose.material.Surface
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.github.yohannestz.geoforge.data.settings.ThemeMode
+import com.github.yohannestz.geoforge.map.MapContent
+import com.github.yohannestz.geoforge.map.OsmMap
+import com.github.yohannestz.geoforge.mock.SimulationPlan
+import com.github.yohannestz.geoforge.ui.components.PrimaryButton
+import com.github.yohannestz.geoforge.ui.components.RoundMapButton
+import com.github.yohannestz.geoforge.ui.components.SheetHandle
+import com.github.yohannestz.geoforge.ui.components.openDeveloperOptions
+import com.github.yohannestz.geoforge.ui.theme.GeoTheme
+
+@Composable
+fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = viewModel()) {
+    val context = LocalContext.current
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val sim by vm.simulation.collectAsStateWithLifecycle()
+    val setup by vm.setup.collectAsStateWithLifecycle()
+    val tiles by vm.tiles.collectAsStateWithLifecycle()
+    val themeMode by vm.themeMode.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var showSetupDialog by rememberSaveable { mutableStateOf(false) }
+    var sheetHeightPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(dark) { vm.setDarkTheme(dark) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { vm.refreshSetup() }
+    val permissions = remember {
+        buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.toTypedArray()
+    }
+    var askedPermissions by rememberSaveable { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.refreshSetup()
+        if (!askedPermissions && !vm.setup.value.hasLocationPermission) {
+            askedPermissions = true
+            permissionLauncher.launch(permissions)
+        }
+    }
+
+    LaunchedEffect(Unit) { vm.messageFlow.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(sim.position) { sim.position?.let(vm::onSimulationPosition) }
+
+    val startWithChecks: () -> Unit = {
+        when {
+            !setup.hasLocationPermission -> permissionLauncher.launch(permissions)
+            !setup.isMockApp -> { showSetupDialog = true }
+            else -> vm.start(context)
+        }
+    }
+
+    val content = remember(ui, sim) {
+        val plan = sim.plan
+        when {
+            sim.isActive && plan is SimulationPlan.Route -> {
+                val (traveled, remaining) = vm.routePathFor(plan.points).splitAt(sim.traveledMeters)
+                MapContent(
+                    waypoints = listOf(plan.points.first(), plan.points.last()),
+                    route = remaining,
+                    traveled = traveled,
+                    position = sim.position,
+                    bearing = sim.bearing,
+                )
+            }
+            sim.isActive && plan is SimulationPlan.Point -> MapContent(position = sim.position ?: plan.position)
+            ui.mode == PlanMode.POINT -> MapContent(point = ui.point)
+            else -> MapContent(
+                waypoints = ui.waypoints.map { it.location },
+                route = ui.route?.points.orEmpty(),
+            )
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        OsmMap(
+            tileSource = tiles.source,
+            tileFilter = tiles.filter,
+            content = content,
+            initialCamera = vm.camera,
+            cameraCommands = vm.cameraCommands,
+            onTap = vm::onMapTap,
+            onCameraSaved = vm::saveCamera,
+            modifier = Modifier.fillMaxSize(),
+            bottomObscuredPx = sheetHeightPx,
+        )
+
+        // Top: menu button + setup banner
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth()) {
+                RoundMapButton(Icons.Rounded.Menu, "Settings", onOpenSettings)
+                Spacer(Modifier.weight(1f))
+                ThemeSwitcher(themeMode, vm::setThemeMode)
+            }
+            AnimatedVisibility(visible = !setup.ready) {
+                SetupBanner(
+                    message = if (!setup.hasLocationPermission) "Location permission is needed" else "Set GeoForge as your mock location app",
+                    action = if (!setup.hasLocationPermission) "Allow" else "Set up",
+                    onAction = {
+                        if (!setup.hasLocationPermission) {
+                            permissionLauncher.launch(permissions)
+                        } else {
+                            showSetupDialog = true
+                        }
+                    },
+                )
+            }
+        }
+
+        // Bottom: map controls, snackbar, sheet
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding()) {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(12.dp),
+                    backgroundColor = MaterialTheme.colors.primary,
+                    contentColor = MaterialTheme.colors.onPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    tiles.attribution,
+                    style = MaterialTheme.typography.caption,
+                    color = GeoTheme.colors.muted,
+                    modifier = Modifier.weight(1f),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End) {
+                    AnimatedVisibility(visible = sim.isActive) {
+                        RoundMapButton(
+                            Icons.Rounded.Navigation,
+                            if (ui.followPosition) "Stop following" else "Follow position",
+                            vm::toggleFollow,
+                            active = ui.followPosition,
+                        )
+                    }
+                    RoundMapButton(Icons.Rounded.MyLocation, "My location", { vm.centerOnUser() }) {
+                        if (ui.locating) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colors.onSurface)
+                        } else {
+                            Icon(Icons.Rounded.MyLocation, "My location", Modifier.size(22.dp))
+                        }
+                    }
+                }
+            }
+
+            val maxSheet = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+            Surface(
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colors.surface,
+                elevation = 16.dp,
+                modifier = Modifier.fillMaxWidth().onSizeChanged { sheetHeightPx = it.height },
+            ) {
+                Column(Modifier.navigationBarsPadding()) {
+                    Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) { SheetHandle() }
+                    Column(
+                        Modifier
+                            .heightIn(max = maxSheet)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp),
+                    ) {
+                        AnimatedContent(
+                            targetState = sim.isActive,
+                            transitionSpec = {
+                                (fadeIn() + slideInVertically { it / 6 }) togetherWith (fadeOut() + slideOutVertically { it / 6 })
+                            },
+                            label = "sheet",
+                        ) { active ->
+                            if (active) {
+                                RunningPanel(
+                                    sim = sim,
+                                    onSpeed = vm::setSpeed,
+                                    onPause = vm::togglePause,
+                                    onStop = { vm.stop(context) },
+                                )
+                            } else {
+                                PlannerPanel(
+                                    ui = ui,
+                                    onModeChange = vm::setMode,
+                                    onQueryChange = vm::onQueryChange,
+                                    onSelectPlace = vm::selectPlace,
+                                    onClearPoint = vm::clearPoint,
+                                    onRemoveWaypoint = vm::removeWaypoint,
+                                    onReverse = vm::reverseWaypoints,
+                                    onClearWaypoints = vm::clearWaypoints,
+                                    onTravelMode = vm::setTravelMode,
+                                    onSpeed = vm::setSpeed,
+                                    onFollowRoads = vm::setFollowRoads,
+                                    onLoop = vm::setLoop,
+                                    onStart = startWithChecks,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSetupDialog) {
+        MockSetupDialog(
+            onOpen = {
+                showSetupDialog = false
+                openDeveloperOptions(context)
+            },
+            onDismiss = { showSetupDialog = false },
+        )
+    }
+}
+
+/** Top-right theme control: round button showing the current mode, menu to pick another. */
+@Composable
+private fun ThemeSwitcher(current: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        RoundMapButton(current.icon(), "Theme: ${current.label()}", { open = true })
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.background(MaterialTheme.colors.surface),
+        ) {
+            ThemeMode.entries.forEach { mode ->
+                DropdownMenuItem(onClick = { onSelect(mode); open = false }) {
+                    Icon(mode.icon(), null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text(mode.label(), style = MaterialTheme.typography.subtitle2, modifier = Modifier.width(96.dp))
+                    if (mode == current) {
+                        Icon(Icons.Rounded.Check, "Selected", Modifier.size(18.dp), tint = GeoTheme.colors.accent)
+                    } else {
+                        Spacer(Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun ThemeMode.icon() = when (this) {
+    ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+    ThemeMode.LIGHT -> Icons.Rounded.LightMode
+    ThemeMode.DARK -> Icons.Rounded.DarkMode
+}
+
+private fun ThemeMode.label() = when (this) {
+    ThemeMode.SYSTEM -> "System"
+    ThemeMode.LIGHT -> "Light"
+    ThemeMode.DARK -> "Dark"
+}
+
+@Composable
+private fun SetupBanner(message: String, action: String, onAction: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colors.surface,
+        shape = RoundedCornerShape(16.dp),
+        elevation = 6.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Icon(Icons.Rounded.WarningAmber, null, tint = GeoTheme.colors.destination)
+            Spacer(Modifier.width(12.dp))
+            Text(message, style = MaterialTheme.typography.subtitle2, modifier = Modifier.weight(1f))
+            TextButton(onClick = onAction) {
+                Text(action, style = MaterialTheme.typography.button, color = MaterialTheme.colors.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+fun MockSetupDialog(onOpen: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("Enable mock locations", style = MaterialTheme.typography.h6) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Android only accepts fake locations from the app chosen in Developer options.", style = MaterialTheme.typography.body2)
+                Step(1, "Settings → About phone → tap Build number 7 times.")
+                Step(2, "Developer options → Select mock location app.")
+                Step(3, "Choose GeoForge, then come back.")
+                Spacer(Modifier.height(4.dp))
+                PrimaryButton("Open Developer options", onOpen)
+            }
+        },
+        buttons = {
+            Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+                TextButton(onClick = onDismiss) {
+                    Text("Later", color = GeoTheme.colors.muted)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Step(n: Int, text: String) {
+    Row {
+        Text("$n", style = MaterialTheme.typography.subtitle2, color = GeoTheme.colors.accent, modifier = Modifier.width(20.dp))
+        Text(text, style = MaterialTheme.typography.body2)
+    }
+}

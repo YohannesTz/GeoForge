@@ -13,5 +13,3 @@
 .externalNativeBuild
 .cxx
 local.properties
-/app/security.properties
-app/security.properties
