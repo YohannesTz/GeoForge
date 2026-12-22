@@ -25,6 +25,10 @@ data class AppSettings(
     val googleMapType: GoogleMapType = GoogleMapType.ROADMAP,
     val updateIntervalMs: Long = 1000L,
     val accuracyMeters: Float = 5f,
+    /** Show a floating progress card over other apps while a simulation runs. */
+    val floatingWindow: Boolean = true,
+    /** The one-time "keep running in the background" prompt has been shown. */
+    val askedBackground: Boolean = false,
 ) {
     /** Google services are only used when selected *and* a key is present. */
     val useGoogle: Boolean get() = mapProvider == MapProvider.GOOGLE && googleApiKey.isNotBlank()

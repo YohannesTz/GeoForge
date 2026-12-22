@@ -401,10 +401,10 @@ private fun StopsTimeline(
                 modifier = Modifier
                     .weight(1f)
                     .padding(vertical = 4.dp)
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(GeoTheme.colors.fill)
-                    .padding(start = 14.dp),
+                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -416,7 +416,17 @@ private fun StopsTimeline(
                         style = MaterialTheme.typography.caption,
                         color = GeoTheme.colors.muted,
                     )
-                    Text(wp.location.format(5), style = MaterialTheme.typography.body2, fontFamily = FontFamily.Monospace)
+                    if (wp.label != null) {
+                        Text(wp.label, style = MaterialTheme.typography.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            wp.location.format(5),
+                            style = MaterialTheme.typography.caption,
+                            fontFamily = FontFamily.Monospace,
+                            color = GeoTheme.colors.muted,
+                        )
+                    } else {
+                        Text(wp.location.format(5), style = MaterialTheme.typography.body2, fontFamily = FontFamily.Monospace)
+                    }
                 }
                 IconButton(onClick = { onRemove(wp.id) }) {
                     Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp), tint = GeoTheme.colors.muted)

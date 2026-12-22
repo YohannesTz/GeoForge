@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.ColorFilter
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,9 +19,8 @@ import com.github.yohannestz.geoforge.data.settings.OsmStyle
 import com.github.yohannestz.geoforge.data.settings.ThemeMode
 import com.github.yohannestz.geoforge.map.CameraCommand
 import com.github.yohannestz.geoforge.map.CameraPosition
-import com.github.yohannestz.geoforge.map.TileFilters
-import com.github.yohannestz.geoforge.map.TileSources
-import com.github.yohannestz.geoforge.map.XyzTileSource
+import com.github.yohannestz.geoforge.map.MapStyleSpec
+import com.github.yohannestz.geoforge.map.MapStyles
 import com.github.yohannestz.geoforge.mock.MockLocationEngine
 import com.github.yohannestz.geoforge.mock.SimulationController
 import com.github.yohannestz.geoforge.mock.SimulationPlan
@@ -50,7 +48,7 @@ import kotlinx.coroutines.tasks.await
 
 enum class PlanMode { POINT, ROUTE }
 
-data class Waypoint(val id: Long, val location: LatLng)
+data class Waypoint(val id: Long, val location: LatLng, val label: String? = null)
 
 data class SetupState(
     val hasLocationPermission: Boolean = true,
@@ -58,12 +56,6 @@ data class SetupState(
 ) {
     val ready: Boolean get() = hasLocationPermission && isMockApp
 }
-
-data class TileConfig(
-    val source: XyzTileSource,
-    val attribution: String,
-    val filter: ColorFilter? = null,
-)
 
 data class MapUiState(
     val mode: PlanMode = PlanMode.POINT,
@@ -113,7 +105,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private val cameraChannel = Channel<CameraCommand>(Channel.BUFFERED)
     val cameraCommands = cameraChannel.receiveAsFlow()
 
-    var camera = CameraPosition(LatLng(9.0192, 38.7525), 13.0)
+    var camera = CameraPosition(LatLng(9.0192, 38.7525), 12.0)
         private set
     private var hasCenteredOnUser = false
 
@@ -123,16 +115,24 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         .map { it.themeMode }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
 
+    val askedBackground: StateFlow<Boolean> = settingsRepo.settings
+        .map { it.askedBackground }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun markAskedBackground() {
+        viewModelScope.launch { settingsRepo.setAskedBackground() }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settingsRepo.setThemeMode(mode) }
     }
 
-    val tiles: StateFlow<TileConfig> = combine(settingsRepo.settings, darkTheme) { s, dark ->
+    val tiles: StateFlow<MapStyleSpec?> = combine(settingsRepo.settings, darkTheme) { s, dark ->
         TileKey(s.useGoogle, s.googleApiKey, s.googleMapType, s.osmStyle, dark)
     }
         .distinctUntilChanged()
         .mapLatest { resolveTiles(it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TileConfig(TileSources.osmStandard, TileSources.osmStandard.attribution, TileFilters.cleanLight))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private data class TileKey(
         val google: Boolean,
@@ -183,7 +183,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun centerOnUser(initial: Boolean = false) {
         simulation.value.position?.let {
             _ui.update { s -> s.copy(followPosition = true) }
-            cameraChannel.trySend(CameraCommand.CenterOn(it, 17.0))
+            cameraChannel.trySend(CameraCommand.CenterOn(it, 16.0))
             return
         }
         viewModelScope.launch {
@@ -191,7 +191,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val location = currentLocation()
             _ui.update { it.copy(locating = false) }
             if (location != null) {
-                cameraChannel.send(CameraCommand.CenterOn(location, if (initial) 15.0 else 17.0))
+                cameraChannel.send(CameraCommand.CenterOn(location, if (initial) 14.0 else 16.0))
             } else if (!initial) {
                 messages.send("Couldn't get your location")
             }
@@ -236,7 +236,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (simulation.value.isActive) return
         when (_ui.value.mode) {
             PlanMode.POINT -> setPoint(location, null)
-            PlanMode.ROUTE -> addWaypoint(location)
+            PlanMode.ROUTE -> addWaypoint(location, null)
         }
     }
 
@@ -259,13 +259,25 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(point = null, pointLabel = null) }
     }
 
-    private fun addWaypoint(location: LatLng) {
+    private fun addWaypoint(location: LatLng, label: String?) {
         if (_ui.value.waypoints.size >= MAX_WAYPOINTS) {
             messages.trySend("Up to $MAX_WAYPOINTS stops are supported")
             return
         }
-        _ui.update { it.copy(waypoints = it.waypoints + Waypoint(nextId++, location)) }
+        val id = nextId++
+        _ui.update { it.copy(waypoints = it.waypoints + Waypoint(id, location, label)) }
         scheduleRoute()
+        if (label == null) {
+            // Name the stop in the background; the row shows coordinates until then.
+            viewModelScope.launch {
+                val s = settingsRepo.current()
+                val name = runCatching {
+                    if (s.useGoogle) container.geocoding.reverseGoogle(location, s.googleApiKey)
+                    else container.geocoding.reverseOsm(location)
+                }.getOrNull() ?: return@launch
+                _ui.update { st -> st.copy(waypoints = st.waypoints.map { if (it.id == id) it.copy(label = name) else it }) }
+            }
+        }
     }
 
     fun removeWaypoint(id: Long) {
@@ -342,6 +354,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _ui.update { it.copy(route = result, routeLoading = false) }
+        if (!simulation.value.isActive) cameraChannel.trySend(CameraCommand.Fit(result.points))
         return result
     }
 
@@ -368,15 +381,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val results = try {
                 if (s.useGoogle) {
                     try {
-                        container.geocoding.searchGoogle(query, s.googleApiKey)
+                        container.geocoding.searchGoogle(query, s.googleApiKey, camera.center)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         messages.send("Google search failed (${e.message}). Using OpenStreetMap.")
-                        container.geocoding.searchOsm(query)
+                        container.geocoding.searchOsm(query, camera.center)
                     }
                 } else {
-                    container.geocoding.searchOsm(query)
+                    container.geocoding.searchOsm(query, camera.center)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -391,7 +404,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun selectPlace(place: Place) {
         searchJob?.cancel()
         _ui.update { it.copy(query = "", results = emptyList(), searching = false) }
-        cameraChannel.trySend(CameraCommand.CenterOn(place.location, 16.0))
+        cameraChannel.trySend(CameraCommand.CenterOn(place.location, 15.0))
         if (simulation.value.isActive) return
         when (_ui.value.mode) {
             PlanMode.POINT -> setPoint(
@@ -400,7 +413,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (place.subtitle == "Coordinates") null
                 else listOf(place.title, place.subtitle).filter { it.isNotBlank() }.joinToString(", "),
             )
-            PlanMode.ROUTE -> addWaypoint(place.location)
+            PlanMode.ROUTE -> addWaypoint(place.location, place.title.takeIf { place.subtitle != "Coordinates" })
         }
     }
 
@@ -415,7 +428,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val point = state.point ?: return
                 SimulationController.start(context, SimulationPlan.Point(point, state.pointLabel))
                 _ui.update { it.copy(followPosition = true) }
-                cameraChannel.trySend(CameraCommand.CenterOn(point, 17.0))
+                cameraChannel.trySend(CameraCommand.CenterOn(point, 16.0))
             }
             PlanMode.ROUTE -> viewModelScope.launch {
                 routeJob?.cancel()
@@ -430,7 +443,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     SimulationPlan.Route(route.points, _ui.value.speedKmh, _ui.value.loop),
                 )
                 _ui.update { it.copy(followPosition = true) }
-                cameraChannel.send(CameraCommand.CenterOn(route.points.first(), 17.0))
+                cameraChannel.send(CameraCommand.CenterOn(route.points.first(), 16.0))
             }
         }
     }
@@ -441,13 +454,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     // endregion
 
-    private suspend fun resolveTiles(key: TileKey): TileConfig {
+    private suspend fun resolveTiles(key: TileKey): MapStyleSpec {
         if (key.google) {
             try {
                 val session = container.googleTiles.session(key.key, key.type, key.dark)
                 val name = "google-${key.type.name.lowercase()}" + if (key.dark && key.type == GoogleMapType.ROADMAP) "-dark" else ""
-                val source = TileSources.google(session, key.key, name)
-                return TileConfig(source, source.attribution)
+                return MapStyles.google(session, key.key, name, key.dark)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -455,13 +467,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return when (key.osmStyle) {
-            OsmStyle.CLEAN -> TileConfig(
-                TileSources.osmStandard,
-                TileSources.osmStandard.attribution,
-                if (key.dark) TileFilters.cleanDark else TileFilters.cleanLight,
-            )
-            OsmStyle.STANDARD -> TileConfig(TileSources.osmStandard, TileSources.osmStandard.attribution)
-            OsmStyle.TOPO -> TileConfig(TileSources.topo, TileSources.topo.attribution)
+            OsmStyle.CLEAN -> MapStyles.clean(key.dark)
+            OsmStyle.STANDARD -> MapStyles.standard(key.dark)
+            OsmStyle.TOPO -> MapStyles.topo(key.dark)
         }
     }
 

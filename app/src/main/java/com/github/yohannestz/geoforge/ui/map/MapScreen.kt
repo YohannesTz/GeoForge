@@ -61,6 +61,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.CheckCircle
+import com.github.yohannestz.geoforge.mock.BackgroundAccess
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.yohannestz.geoforge.data.settings.ThemeMode
 import com.github.yohannestz.geoforge.map.MapContent
-import com.github.yohannestz.geoforge.map.OsmMap
+import com.github.yohannestz.geoforge.map.GeoMap
 import com.github.yohannestz.geoforge.mock.SimulationPlan
 import com.github.yohannestz.geoforge.ui.components.PrimaryButton
 import com.github.yohannestz.geoforge.ui.components.RoundMapButton
@@ -116,10 +122,15 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
     LaunchedEffect(Unit) { vm.messageFlow.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(sim.position) { sim.position?.let(vm::onSimulationPosition) }
 
+    val askedBackground by vm.askedBackground.collectAsStateWithLifecycle()
+    var showBackgroundDialog by rememberSaveable { mutableStateOf(false) }
     val startWithChecks: () -> Unit = {
         when {
             !setup.hasLocationPermission -> permissionLauncher.launch(permissions)
             !setup.isMockApp -> { showSetupDialog = true }
+            !askedBackground && (
+                !BackgroundAccess.isIgnoringBatteryOptimizations(context) || !BackgroundAccess.canDrawOverlays(context)
+                ) -> showBackgroundDialog = true
             else -> vm.start(context)
         }
     }
@@ -147,9 +158,8 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
     }
 
     Box(Modifier.fillMaxSize()) {
-        OsmMap(
-            tileSource = tiles.source,
-            tileFilter = tiles.filter,
+        GeoMap(
+            style = tiles,
             content = content,
             initialCamera = vm.camera,
             cameraCommands = vm.cameraCommands,
@@ -202,12 +212,21 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                 verticalAlignment = Alignment.Bottom,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text(
-                    tiles.attribution,
-                    style = MaterialTheme.typography.caption,
-                    color = GeoTheme.colors.muted,
-                    modifier = Modifier.weight(1f),
-                )
+                Box(Modifier.weight(1f)) {
+                    val attribution = tiles?.attribution.orEmpty()
+                    if (attribution.isNotEmpty()) {
+                        Text(
+                            attribution,
+                            style = MaterialTheme.typography.caption.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colors.surface.copy(alpha = 0.7f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End) {
                     AnimatedVisibility(visible = sim.isActive) {
                         RoundMapButton(
@@ -280,6 +299,16 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
         }
     }
 
+    if (showBackgroundDialog) {
+        BackgroundDialog(
+            onDone = {
+                showBackgroundDialog = false
+                vm.markAskedBackground()
+                vm.start(context)
+            },
+        )
+    }
+
     if (showSetupDialog) {
         MockSetupDialog(
             onOpen = {
@@ -288,6 +317,75 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
             },
             onDismiss = { showSetupDialog = false },
         )
+    }
+}
+
+/**
+ * One-time prompt before the first simulation: battery optimization exemption (keeps mocking
+ * alive in the background) and "Display over other apps" (floating progress window).
+ */
+@Composable
+private fun BackgroundDialog(onDone: () -> Unit) {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(BackgroundAccess.isIgnoringBatteryOptimizations(context)) }
+    var canOverlay by remember { mutableStateOf(BackgroundAccess.canDrawOverlays(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        unrestricted = BackgroundAccess.isIgnoringBatteryOptimizations(context)
+        canOverlay = BackgroundAccess.canDrawOverlays(context)
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        shape = RoundedCornerShape(24.dp),
+        backgroundColor = MaterialTheme.colors.surface,
+        title = { Text("Keep forging in the background", style = MaterialTheme.typography.h6) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Testing a tracking app means GeoForge has to keep running while you use other apps.",
+                    style = MaterialTheme.typography.body2,
+                )
+                PermissionRow(
+                    title = "Run in the background",
+                    subtitle = "Turns off battery optimization for GeoForge",
+                    granted = unrestricted,
+                    onClick = { BackgroundAccess.requestIgnoreBatteryOptimizations(context) },
+                )
+                PermissionRow(
+                    title = "Floating progress window",
+                    subtitle = "Display over other apps",
+                    granted = canOverlay,
+                    onClick = { BackgroundAccess.requestOverlay(context) },
+                )
+            }
+        },
+        buttons = {
+            Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                PrimaryButton("Start", onDone, icon = Icons.Rounded.PlayArrow)
+            }
+        },
+    )
+}
+
+@Composable
+private fun PermissionRow(title: String, subtitle: String, granted: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(GeoTheme.colors.fill)
+            .clickable(enabled = !granted, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.subtitle2)
+            Text(subtitle, style = MaterialTheme.typography.caption, color = GeoTheme.colors.muted)
+        }
+        if (granted) {
+            Icon(Icons.Rounded.CheckCircle, "Allowed", tint = GeoTheme.colors.accent)
+        } else {
+            Text("Allow", style = MaterialTheme.typography.button, color = MaterialTheme.colors.onSurface)
+        }
     }
 }
 

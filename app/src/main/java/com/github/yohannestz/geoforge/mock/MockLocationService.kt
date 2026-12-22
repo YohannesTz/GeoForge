@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -33,11 +35,19 @@ class MockLocationService : Service() {
     private var job: Job? = null
     private lateinit var engine: MockLocationEngine
     private var lastNotificationKey: String? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var overlayJob: Job? = null
+    private lateinit var floating: FloatingProgressWindow
 
     override fun onCreate() {
         super.onCreate()
         engine = MockLocationEngine(this)
         createChannel()
+        floating = FloatingProgressWindow(
+            this,
+            onTogglePause = { SimulationController.togglePause() },
+            onStop = { shutdown() },
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,6 +61,8 @@ class MockLocationService : Service() {
                     return START_NOT_STICKY
                 }
                 goForeground(plan)
+                acquireWakeLock()
+                watchOverlay()
                 run(plan)
             }
             ACTION_PAUSE -> SimulationController.togglePause()
@@ -151,7 +163,38 @@ class MockLocationService : Service() {
         scope.launch(Dispatchers.Main) { shutdown() }
     }
 
+    /** Keeps the CPU awake so updates stay on schedule with the screen off. */
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GeoForge:simulation")
+            .apply {
+                setReferenceCounted(false)
+                acquire(12 * 60 * 60 * 1000L) // safety cap; released on stop
+            }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
+    }
+
+    /** Shows the floating card while GeoForge itself is in the background. */
+    private fun watchOverlay() {
+        overlayJob?.cancel()
+        val settingsFlow = (application as GeoForgeApp).container.settings.settings
+        overlayJob = scope.launch(Dispatchers.Main) {
+            combine(settingsFlow, AppVisibility.inForeground) { s, fg -> s to fg }.collect { (s, fg) ->
+                if (s.floatingWindow && !fg) floating.show(s.themeMode) else floating.hide()
+            }
+        }
+    }
+
     private fun shutdown() {
+        overlayJob?.cancel()
+        overlayJob = null
+        floating.hide()
+        releaseWakeLock()
         job?.cancel()
         job = null
         engine.stop()
@@ -161,6 +204,9 @@ class MockLocationService : Service() {
     }
 
     override fun onDestroy() {
+        overlayJob?.cancel()
+        floating.hide()
+        releaseWakeLock()
         job?.cancel()
         engine.stop()
         if (SimulationController.state.value.isActive) SimulationController.publish(SimulationState())

@@ -19,9 +19,13 @@ class GeocodingService {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** Nominatim search (OpenStreetMap). Usage policy: ≤1 request/s, identifying User-Agent. */
-    suspend fun searchOsm(query: String): List<Place> {
+    suspend fun searchOsm(query: String, near: LatLng? = null): List<Place> {
+        // A viewbox (not bounded) makes Nominatim prefer places around the visible map.
+        val bias = near?.let {
+            "&viewbox=${it.longitude - BIAS_DEG},${it.latitude + BIAS_DEG},${it.longitude + BIAS_DEG},${it.latitude - BIAS_DEG}"
+        }.orEmpty()
         val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8" +
-            "&accept-language=${enc(language)}&q=${enc(query)}"
+            "&accept-language=${enc(language)}&q=${enc(query)}$bias"
         return Http.getJson(url).jsonArray.map { item ->
             val o = item.jsonObject
             val display = o["display_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -45,9 +49,13 @@ class GeocodingService {
     }
 
     /** Google Geocoding API. Requires the Geocoding API to be enabled for the key. */
-    suspend fun searchGoogle(query: String, apiKey: String): List<Place> {
+    suspend fun searchGoogle(query: String, apiKey: String, near: LatLng? = null): List<Place> {
+        val bias = near?.let {
+            val box = "${it.latitude - BIAS_DEG},${it.longitude - BIAS_DEG}|${it.latitude + BIAS_DEG},${it.longitude + BIAS_DEG}"
+            "&bounds=${enc(box)}"
+        }.orEmpty()
         val url = "https://maps.googleapis.com/maps/api/geocode/json?language=${enc(language)}" +
-            "&address=${enc(query)}&key=${enc(apiKey)}"
+            "&address=${enc(query)}&key=${enc(apiKey)}$bias"
         return parseGoogle(Http.getJson(url).jsonObject)
     }
 
@@ -74,5 +82,10 @@ class GeocodingService {
                 location = LatLng(loc["lat"]!!.jsonPrimitive.double, loc["lng"]!!.jsonPrimitive.double),
             )
         }
+    }
+
+    private companion object {
+        /** Half-size in degrees (~50 km) of the area searches are biased towards. */
+        const val BIAS_DEG = 0.5
     }
 }
