@@ -48,7 +48,15 @@ import kotlinx.coroutines.tasks.await
 
 enum class PlanMode { POINT, ROUTE }
 
-data class Waypoint(val id: Long, val location: LatLng, val label: String? = null)
+data class Waypoint(
+    val id: Long,
+    val location: LatLng,
+    val label: String? = null,
+    val isMyLocation: Boolean = false,
+)
+
+/** Where the device's real location sits in the route. It is used at most once. */
+enum class MyLocationRole { START, END }
 
 data class SetupState(
     val hasLocationPermission: Boolean = true,
@@ -62,6 +70,9 @@ data class MapUiState(
     val point: LatLng? = null,
     val pointLabel: String? = null,
     val waypoints: List<Waypoint> = emptyList(),
+    /** Non-null when the real location is in [waypoints]: first item for START, last for END. */
+    val myLocationRole: MyLocationRole? = null,
+    val fetchingMyLocation: Boolean = false,
     val travelMode: TravelMode = TravelMode.DRIVE,
     val speedKmh: Float = TravelMode.DRIVE.defaultSpeedKmh,
     val followRoads: Boolean = true,
@@ -79,6 +90,13 @@ data class MapUiState(
             PlanMode.POINT -> point != null
             PlanMode.ROUTE -> waypoints.size >= 2 && !routeLoading
         }
+
+    /** A starting point is set (the real location as END alone doesn't count). */
+    val hasStart: Boolean
+        get() = waypoints.size >= 2 || (waypoints.size == 1 && myLocationRole != MyLocationRole.END)
+
+    val hasDestination: Boolean
+        get() = waypoints.size >= 2 || myLocationRole == MyLocationRole.END
 
     /** Time at the chosen speed (not the provider's estimate, which assumes real traffic). */
     val etaSeconds: Double?
@@ -143,6 +161,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private var nextId = 1L
+    private var myLocationJob: Job? = null
     private var routeJob: Job? = null
     private var searchJob: Job? = null
     private var reverseJob: Job? = null
@@ -197,6 +216,26 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** The device's real fix, ignoring any position GeoForge (or another app) is mocking. */
+    @SuppressLint("MissingPermission")
+    private suspend fun realLocation(): LatLng? {
+        val ctx = getApplication<Application>()
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return null
+        val client = LocationServices.getFusedLocationProviderClient(ctx)
+        return runCatching {
+            val fix = client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).await()
+                ?.takeUnless { it.isMocked() }
+                ?: client.lastLocation.await()?.takeUnless { it.isMocked() }
+            fix?.let { LatLng(it.latitude, it.longitude) }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun android.location.Location.isMocked(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 31) isMock else isFromMockProvider
 
     @SuppressLint("MissingPermission")
     private suspend fun currentLocation(): LatLng? {
@@ -265,7 +304,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val id = nextId++
-        _ui.update { it.copy(waypoints = it.waypoints + Waypoint(id, location, label)) }
+        val wp = Waypoint(id, location, label)
+        _ui.update {
+            // New stops go before the real location when it is the destination.
+            val list = if (it.myLocationRole == MyLocationRole.END) {
+                it.waypoints.dropLast(1) + wp + it.waypoints.last()
+            } else {
+                it.waypoints + wp
+            }
+            it.copy(waypoints = list)
+        }
         scheduleRoute()
         if (label == null) {
             // Name the stop in the background; the row shows coordinates until then.
@@ -281,18 +329,88 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeWaypoint(id: Long) {
-        _ui.update { s -> s.copy(waypoints = s.waypoints.filterNot { it.id == id }) }
+        _ui.update { s ->
+            val removingMe = s.waypoints.any { it.id == id && it.isMyLocation }
+            s.copy(
+                waypoints = s.waypoints.filterNot { it.id == id },
+                myLocationRole = if (removingMe) null else s.myLocationRole,
+            )
+        }
         scheduleRoute()
     }
 
     fun reverseWaypoints() {
-        _ui.update { it.copy(waypoints = it.waypoints.reversed()) }
+        _ui.update {
+            it.copy(
+                waypoints = it.waypoints.reversed(),
+                myLocationRole = when (it.myLocationRole) {
+                    MyLocationRole.START -> MyLocationRole.END
+                    MyLocationRole.END -> MyLocationRole.START
+                    null -> null
+                },
+            )
+        }
         scheduleRoute()
     }
 
     fun clearWaypoints() {
         routeJob?.cancel()
-        _ui.update { it.copy(waypoints = emptyList(), route = null, routeLoading = false) }
+        myLocationJob?.cancel()
+        _ui.update {
+            it.copy(
+                waypoints = emptyList(),
+                myLocationRole = null,
+                fetchingMyLocation = false,
+                route = null,
+                routeLoading = false,
+            )
+        }
+    }
+
+    /**
+     * Use the real location as the starting point or the destination. It can only be one of
+     * them: choosing the other role moves it, choosing the same role again removes it.
+     */
+    fun toggleMyLocation(role: MyLocationRole) {
+        if (simulation.value.isActive) return
+        val state = _ui.value
+        val existing = state.waypoints.firstOrNull { it.isMyLocation }
+        if (state.myLocationRole == role && existing != null) {
+            removeWaypoint(existing.id)
+            return
+        }
+        if (existing != null) {
+            placeMyLocation(existing, role)
+            return
+        }
+        if (state.waypoints.size >= MAX_WAYPOINTS) {
+            messages.trySend("Up to $MAX_WAYPOINTS stops are supported")
+            return
+        }
+        myLocationJob?.cancel()
+        myLocationJob = viewModelScope.launch {
+            _ui.update { it.copy(fetchingMyLocation = true) }
+            val location = realLocation()
+            _ui.update { it.copy(fetchingMyLocation = false) }
+            if (location == null) {
+                messages.send("Couldn't get your real location. Is GPS on?")
+                return@launch
+            }
+            // Another tap may have added it meanwhile.
+            if (_ui.value.waypoints.any { it.isMyLocation }) return@launch
+            placeMyLocation(Waypoint(nextId++, location, "My location", isMyLocation = true), role)
+        }
+    }
+
+    private fun placeMyLocation(me: Waypoint, role: MyLocationRole) {
+        _ui.update {
+            val others = it.waypoints.filterNot { wp -> wp.isMyLocation }
+            it.copy(
+                waypoints = if (role == MyLocationRole.START) listOf(me) + others else others + me,
+                myLocationRole = role,
+            )
+        }
+        scheduleRoute()
     }
 
     fun setTravelMode(mode: TravelMode) {

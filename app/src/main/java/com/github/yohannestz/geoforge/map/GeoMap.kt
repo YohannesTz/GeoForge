@@ -49,6 +49,8 @@ data class CameraPosition(val center: LatLng, val zoom: Double)
 data class MapContent(
     val point: LatLng? = null,
     val waypoints: List<LatLng> = emptyList(),
+    /** A lone waypoint is drawn as the destination rather than the start. */
+    val loneIsDestination: Boolean = false,
     val route: List<LatLng> = emptyList(),
     val traveled: List<LatLng> = emptyList(),
     val position: LatLng? = null,
@@ -289,8 +291,8 @@ private class MapRenderer(private val icons: MarkerIcons) {
         val last = content.waypoints.lastIndex
         content.waypoints.forEachIndexed { i, p ->
             val icon = when {
+                i == last && (last > 0 || content.loneIsDestination) -> icons.destination(c.ink, c.inner)
                 i == 0 -> icons.start(c.ink, c.inner)
-                i == last -> icons.destination(c.ink, c.inner)
                 else -> icons.badge(c.ink, i.toString())
             }
             add(p, icon, Property.ICON_ANCHOR_CENTER, i)

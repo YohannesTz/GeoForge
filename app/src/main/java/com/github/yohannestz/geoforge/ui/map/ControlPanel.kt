@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -111,6 +112,7 @@ fun PlannerPanel(
     onSpeed: (Float) -> Unit,
     onFollowRoads: (Boolean) -> Unit,
     onLoop: (Boolean) -> Unit,
+    onMyLocation: (MyLocationRole) -> Unit,
     onStart: () -> Unit,
 ) {
     Column(Modifier.animateContentSize()) {
@@ -129,7 +131,12 @@ fun PlannerPanel(
         SearchField(
             query = ui.query,
             searching = ui.searching,
-            placeholder = if (ui.mode == PlanMode.POINT) "Where to?" else "Add a stop",
+            placeholder = when {
+                ui.mode == PlanMode.POINT -> "Where to?"
+                !ui.hasStart -> "Search for a starting point"
+                !ui.hasDestination -> "Search for a destination"
+                else -> "Add a stop"
+            },
             onQueryChange = onQueryChange,
         )
 
@@ -148,6 +155,7 @@ fun PlannerPanel(
                 PlanMode.POINT -> PointPlanner(ui.point, ui.pointLabel, onClearPoint)
                 PlanMode.ROUTE -> RoutePlanner(
                     ui, onRemoveWaypoint, onReverse, onClearWaypoints, onTravelMode, onSpeed, onFollowRoads, onLoop,
+                    onMyLocation,
                 )
             }
         }
@@ -292,12 +300,37 @@ private fun RoutePlanner(
     onSpeed: (Float) -> Unit,
     onFollowRoads: (Boolean) -> Unit,
     onLoop: (Boolean) -> Unit,
+    onMyLocation: (MyLocationRole) -> Unit,
 ) {
     Column {
         if (ui.waypoints.isEmpty()) {
-            Hint("Tap the map to set a start, stops and a destination")
+            Hint("Search or tap the map to set a starting point, then a destination")
         } else {
             StopsTimeline(ui, onRemoveWaypoint, onReverse, onClear)
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (ui.fetchingMyLocation) "Finding your location…" else "Use my real location",
+                style = MaterialTheme.typography.caption,
+                color = GeoTheme.colors.muted,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TogglePill(
+                    "As start",
+                    Icons.Rounded.MyLocation,
+                    ui.myLocationRole == MyLocationRole.START,
+                    { onMyLocation(MyLocationRole.START) },
+                )
+                TogglePill(
+                    "As destination",
+                    Icons.Rounded.MyLocation,
+                    ui.myLocationRole == MyLocationRole.END,
+                    { onMyLocation(MyLocationRole.END) },
+                )
+            }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -379,6 +412,9 @@ private fun StopsTimeline(
     }
     Spacer(Modifier.height(4.dp))
     val last = ui.waypoints.lastIndex
+    // The last row is the destination once there are two points, or when the real location
+    // was picked as the destination on its own.
+    fun isEnd(i: Int) = i == last && (last > 0 || ui.myLocationRole == MyLocationRole.END)
     ui.waypoints.forEachIndexed { i, wp ->
         Row(Modifier.height(IntrinsicSize.Min)) {
             // timeline column
@@ -387,8 +423,8 @@ private fun StopsTimeline(
                     DottedSegment(visible = i > 0, modifier = Modifier.weight(1f))
                     TimelineMarker(
                         kind = when {
+                            isEnd(i) -> MarkerKind.END
                             i == 0 -> MarkerKind.START
-                            i == last && last > 0 -> MarkerKind.END
                             else -> MarkerKind.STOP
                         },
                     )
@@ -409,8 +445,8 @@ private fun StopsTimeline(
                 Column(Modifier.weight(1f)) {
                     Text(
                         when {
-                            i == 0 -> "Start"
-                            i == last && last > 0 -> "Destination"
+                            isEnd(i) -> "Destination"
+                            i == 0 -> "Starting point"
                             else -> "Stop $i"
                         },
                         style = MaterialTheme.typography.caption,

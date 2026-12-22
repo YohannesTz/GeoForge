@@ -152,6 +152,7 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
             ui.mode == PlanMode.POINT -> MapContent(point = ui.point)
             else -> MapContent(
                 waypoints = ui.waypoints.map { it.location },
+                loneIsDestination = ui.myLocationRole == MyLocationRole.END,
                 route = ui.route?.points.orEmpty(),
             )
         }
@@ -289,6 +290,7 @@ fun MapScreen(onOpenSettings: () -> Unit, dark: Boolean, vm: MapViewModel = view
                                     onSpeed = vm::setSpeed,
                                     onFollowRoads = vm::setFollowRoads,
                                     onLoop = vm::setLoop,
+                                    onMyLocation = vm::toggleMyLocation,
                                     onStart = startWithChecks,
                                 )
                             }
