@@ -25,6 +25,7 @@ android {
             ?: "https://api.github.com/repos/YohannesTz/GeoForge/releases/latest"
         buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
         manifestPlaceholders["cleartext"] = updateFeed.startsWith("http://").toString()
+        (project.findProperty("appIdSuffix") as String?)?.let { applicationIdSuffix = it }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
