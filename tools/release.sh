@@ -41,7 +41,7 @@ BT=$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/* | sort -V 
 OUT=app/build/outputs/apk/release/app-release.apk
 "$BT/apksigner" verify "$OUT"
 "$BT/zipalign" -c -P 16 4 "$OUT"
-BADGE=$("$BT/aapt2" dump badging "$OUT" | head -1)
+BADGE=$("$BT/aapt2" dump badging "$OUT" | grep "^package:")
 echo "$BADGE" | grep -q "versionCode='$CODE' versionName='$VERSION'" || { echo "APK version mismatch: $BADGE"; exit 1; }
 mkdir -p dist
 cp "$OUT" "$APK"

@@ -159,6 +159,8 @@ public final class MainActivity extends Activity implements MapScreen.Host {
         if (isFinishing() || isDestroyed() || SimulationController.state().isActive()) return;
         updateScreen = new UpdateScreen(this, overlays, release);
         updateScreen.setInsets(top, bottom);
+        updateScreen.setOnClosed(() -> mapScreen.setChromeShown(true));
+        mapScreen.setChromeShown(false);
         updateScreen.show();
     }
 

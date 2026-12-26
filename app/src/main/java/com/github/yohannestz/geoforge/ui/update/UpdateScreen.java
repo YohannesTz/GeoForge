@@ -59,13 +59,15 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
     /** Waiting for the user to allow "Install unknown apps" in Settings. */
     private boolean awaitingPermission;
     private boolean closing;
+    private Runnable onClosed;
 
     public UpdateScreen(Context c, Overlays host, Release release) {
         super(c);
         this.host = host;
         this.release = release;
         downloader = new ApkDownloader(c);
-        setBackgroundColor(Ui.surface);
+        // The map stays in view behind the rocket and fades into the background where the text and buttons are.
+        setBackground(new Fade(Ui.surface));
         setClickable(true);
 
         column = Ui.column(c);
@@ -133,6 +135,9 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
         return card;
     }
 
+    /** Runs when the screen starts to close. */
+    public void setOnClosed(Runnable r) { onClosed = r; }
+
     public void setInsets(int top, int bottom) { column.setPadding(0, top, 0, bottom); }
 
     public void show() {
@@ -152,6 +157,7 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
         if (closing) return;
         closing = true;
         downloader.cancel();
+        if (onClosed != null) onClosed.run();
         if (!Motion.rich()) {
             host.remove(this);
             return;
@@ -365,6 +371,26 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
                 c.restore();
             }
         }
+    }
+
+    /** Top to bottom: the map lightly dimmed, then the background colour, solid from a little above the middle. */
+    private static final class Fade extends Drawable {
+        private final Paint paint = new Paint();
+        private final int color;
+
+        Fade(int color) { this.color = color; }
+
+        @Override
+        protected void onBoundsChange(android.graphics.Rect b) {
+            int[] colors = {Ui.alpha(color, 0.12f), Ui.alpha(color, 0.5f), Ui.alpha(color, 0.94f), color};
+            float[] stops = {0, 0.22f, 0.4f, 0.5f};
+            paint.setShader(new LinearGradient(0, b.top, 0, b.bottom, colors, stops, Shader.TileMode.CLAMP));
+        }
+
+        @Override public void draw(Canvas c) { c.drawRect(getBounds(), paint); }
+        @Override public void setAlpha(int a) { paint.setAlpha(a); }
+        @Override public void setColorFilter(ColorFilter f) { paint.setColorFilter(f); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     /** The light that sweeps over Telegram's start button. */

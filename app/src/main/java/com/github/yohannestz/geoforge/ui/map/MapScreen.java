@@ -141,6 +141,17 @@ public final class MapScreen extends FrameLayout implements MapController.View {
 
     // endregion
 
+    /** Fades the buttons and sheet over the map in or out, for screens that show the bare map behind them. */
+    public void setChromeShown(boolean shown) {
+        chromeHidden = !shown;
+        chrome.animate().cancel();
+        chrome.animate().alpha(shown ? 1 : 0).setDuration(Motion.rich() ? 250 : 0)
+                .withEndAction(() -> chrome.setVisibility(chromeHidden ? INVISIBLE : VISIBLE)).start();
+        if (shown) chrome.setVisibility(VISIBLE);
+    }
+
+    private boolean chromeHidden;
+
     /** Runs once the map's style for the current theme has loaded. */
     public void onMapStyleReady(Runnable r) { map.onStyleReady(r); }
 
@@ -148,6 +159,10 @@ public final class MapScreen extends FrameLayout implements MapController.View {
     public void rebuild() {
         removeView(chrome);
         buildChrome();
+        if (chromeHidden) {
+            chrome.setAlpha(0);
+            chrome.setVisibility(INVISIBLE);
+        }
         tripShown = false;
         render();
         onSim(SimulationController.state());
