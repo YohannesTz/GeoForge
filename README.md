@@ -97,8 +97,12 @@ Without it, `./gradlew assembleRelease` produces an unsigned APK.
 
 ## Stack
 
-Kotlin, Jetpack Compose (Material 2), Navigation Compose, DataStore, Coroutines/Flow, MapLibre Native, OkHttp, kotlinx.serialization, and Play services location.
+Plain Java with hand-written Android Views (no Compose, no AppCompat), MapLibre Native, OkHttp, and Play services location. Settings live in SharedPreferences; work runs on a small thread pool. A few UI helpers (`AnimatedTextView`, `CubicBezierInterpolator`, parts of `AndroidUtilities`) come from [Telegram for Android](https://github.com/DrKLO/Telegram).
 
 ## Credits
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Tiles: [OpenFreeMap](https://openfreemap.org), [OpenMapTiles](https://openmaptiles.org) schema. Routing: [OSRM](https://project-osrm.org). Search: [Nominatim](https://nominatim.org).
+
+## License
+
+GPL-2.0. See [LICENSE](LICENSE). GeoForge includes code from Telegram for Android, which is GPL-2.0.
