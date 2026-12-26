@@ -19,6 +19,10 @@ import com.github.yohannestz.geoforge.ui.settings.SettingsPage;
 import com.github.yohannestz.geoforge.ui.views.Motion;
 import com.github.yohannestz.geoforge.ui.views.Overlays;
 import com.github.yohannestz.geoforge.ui.views.ThemeReveal;
+import com.github.yohannestz.geoforge.ui.update.UpdateScreen;
+import com.github.yohannestz.geoforge.update.Release;
+import com.github.yohannestz.geoforge.update.UpdateChecker;
+import com.github.yohannestz.geoforge.mock.SimulationController;
 import com.github.yohannestz.geoforge.ui.views.Ui;
 
 import java.util.ArrayList;
@@ -33,6 +37,7 @@ public final class MainActivity extends Activity implements MapScreen.Host {
     private MapScreen mapScreen;
     private Overlays overlays;
     private SettingsPage settingsPage;
+    private UpdateScreen updateScreen;
     private boolean dark, askedPermissions;
     private int top, bottom, ime;
     private final Consumer<AppSettings> themeListener = s -> applyTheme(false);
@@ -66,11 +71,14 @@ public final class MainActivity extends Activity implements MapScreen.Host {
             ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
             mapScreen.setInsets(top, bottom, ime);
             if (settingsPage != null) settingsPage.setInsets(top, Math.max(bottom, ime));
+            if (updateScreen != null) updateScreen.setInsets(top, bottom);
             return insets;
         });
         setContentView(root);
         systemBars();
         settings.listen(themeListener);
+        // Look for a new release once the map is up, so the check never slows the start.
+        root.postDelayed(() -> UpdateChecker.checkOnce(this, this::showUpdate), 1500);
     }
 
     /** Follows the theme setting, and the system's when it is System. Rebuilds the views but keeps the map. */
@@ -115,6 +123,7 @@ public final class MainActivity extends Activity implements MapScreen.Host {
         applyTheme(false);
         mapScreen.onResume();
         if (settingsPage != null) settingsPage.onResume();
+        if (updateScreen != null && updateScreen.isAttachedToWindow()) updateScreen.onResume();
         if (!askedPermissions && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             askedPermissions = true;
             requestPermissions();
@@ -143,6 +152,14 @@ public final class MainActivity extends Activity implements MapScreen.Host {
     public void onBackPressed() {
         if (overlays.onBack()) return;
         super.onBackPressed();
+    }
+
+    /** Shows the update screen, unless a trip is running: then it waits for the next start. */
+    private void showUpdate(Release release) {
+        if (isFinishing() || isDestroyed() || SimulationController.state().isActive()) return;
+        updateScreen = new UpdateScreen(this, overlays, release);
+        updateScreen.setInsets(top, bottom);
+        updateScreen.show();
     }
 
     // region MapScreen.Host

@@ -5,6 +5,7 @@ playServicesLocation = "21.3.0"
 okhttp = "4.12.0"
 maplibre = "13.8.0"
 junit = "4.13.2"
+json = "20240303"
 
 [libraries]
 androidx-core = { group = "androidx.core", name = "core", version.ref = "core" }
@@ -12,6 +13,7 @@ play-services-location = { group = "com.google.android.gms", name = "play-servic
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 maplibre-android = { group = "org.maplibre.gl", name = "android-sdk-opengl", version.ref = "maplibre" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+json = { group = "org.json", name = "json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
