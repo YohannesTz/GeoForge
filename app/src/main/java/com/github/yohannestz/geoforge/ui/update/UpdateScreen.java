@@ -140,7 +140,12 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
         if (!Motion.rich()) return;
         setAlpha(0);
         setTranslationY(Ui.dp(40));
-        animate().alpha(1).translationY(0).setDuration(380).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
+        // Start once laid out; the end action pins the final place even if the animation is cut short.
+        post(() -> animate().alpha(1).translationY(0).setDuration(380).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                .withEndAction(() -> {
+                    setAlpha(1);
+                    setTranslationY(0);
+                }).start());
     }
 
     private void close() {
@@ -237,6 +242,7 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
         if (!ApkDownloader.canInstall(c)) {
             awaitingPermission = true;
             status.setText("Allow GeoForge to install apps, then come back");
+            status.setVisibility(VISIBLE);
             ApkDownloader.openInstallPermission(c);
             return;
         }
@@ -267,7 +273,7 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
                 button.setLabel("Install");
                 button.setProgress(-1);
                 button.setShimmer(true);
-                status.setVisibility(TextUtils.isEmpty(status.getText()) || !awaitingPermission ? GONE : VISIBLE);
+                status.setVisibility(awaitingPermission && !TextUtils.isEmpty(status.getText()) ? VISIBLE : GONE);
                 later.setVisibility(VISIBLE);
                 break;
             case FAILED:
@@ -344,9 +350,20 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
             } else {
                 shown = 0;
             }
-            text.setColor(progress >= 0 ? 0xFFFFFFFF : Ui.onPrimary);
-            float y = h / 2f - (text.descent() + text.ascent()) / 2f;
+            // The label is white over the green fill and the usual colour over the rest, split at the fill's edge.
+            float y = h / 2f - (text.descent() + text.ascent()) / 2f, edge = progress >= 0 ? w * Ui.clamp(shown) : 0;
+            c.save();
+            c.clipRect(edge, 0, w, h);
+            text.setColor(Ui.onPrimary);
             c.drawText(label, w / 2f, y, text);
+            c.restore();
+            if (edge > 0) {
+                c.save();
+                c.clipRect(0, 0, edge, h);
+                text.setColor(0xFFFFFFFF);
+                c.drawText(label, w / 2f, y, text);
+                c.restore();
+            }
         }
     }
 
