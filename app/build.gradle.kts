@@ -19,8 +19,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // -PversionCode / -PversionName / -PupdateFeed are only for testing the update flow against a local feed.
-        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 7
-        versionName = (project.findProperty("versionName") as String?) ?: "2.4.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 8
+        versionName = (project.findProperty("versionName") as String?) ?: "2.4.1"
         val updateFeed = (project.findProperty("updateFeed") as String?)
             ?: "https://api.github.com/repos/YohannesTz/GeoForge/releases/latest"
         buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
