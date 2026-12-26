@@ -234,7 +234,10 @@ public final class MapScreen extends FrameLayout implements MapController.View {
             map.setBottomInset(sheet.getHeight());
             if (lastBottomTop >= 0 && t != lastBottomTop && !imeChanged && Motion.rich() && ot == lastBottomTop) {
                 bottom.setTranslationY(bottom.getTranslationY() + (lastBottomTop - t));
-                bottom.animate().translationY(0).setDuration(240).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
+                // A layout pass at the end: the window's opaque region (kept for the map's SurfaceView) is only
+                // recomputed on layout, and a stale one cuts off the bottom of the sheet.
+                bottom.animate().translationY(0).setDuration(240).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                        .withEndAction(bottom::requestLayout).start();
             }
             imeChanged = false;
             lastBottomTop = t;

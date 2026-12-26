@@ -150,6 +150,8 @@ public final class UpdateScreen extends FrameLayout implements Overlays.Overlay 
                 .withEndAction(() -> {
                     setAlpha(1);
                     setTranslationY(0);
+                    // The window's opaque region is only recomputed on layout; refresh it at the final place.
+                    requestLayout();
                 }).start());
     }
 
